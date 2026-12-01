@@ -121,12 +121,61 @@ BASES = {
         border="#f0cde3", card="#ffffff"),
 }
 
+BASES.update({
+    "Medianoche": dict(bg="#101624", panel="rgba(28,38,57,215)", panel_solid="#1c2639",
+                       input="#151e2f", text="#edf2ff", muted="#aebbd3",
+                       border="#40516e", card="#212e44"),
+    "Papel": dict(bg="#f3f0e8", panel="rgba(252,250,245,220)", panel_solid="#fcfaf5",
+                  input="#f7f4ee", text="#25283a", muted="#535970",
+                  border="#d1ccb9", card="#fcfaf5"),
+})
+
 TEXTO_SOBRE_ACENTO = "#3b2a4f"
+
+
+def texto_con_contraste(color, fondo, minimo=4.5):
+    par = (color, fondo, minimo)
+    previo = _contrastes.get(par)
+    if previo:
+        return previo
+
+    def luz(c):
+        rgb = [v / 255 for v in (c.red(), c.green(), c.blue())]
+        lineal = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in rgb]
+        return sum(v * peso for v, peso in zip(lineal, (.2126, .7152, .0722)))
+
+    base = luz(QColor(fondo))
+    def contraste(c):
+        l = luz(c)
+        return (max(l, base) + .05) / (min(l, base) + .05)
+
+    origen = QColor(color)
+    destino = 255 if contraste(QColor("white")) >= contraste(QColor("black")) else 0
+    for paso in range(21):
+        t = paso / 20
+        candidato = QColor(*(round(v + (destino - v) * t)
+                             for v in (origen.red(), origen.green(), origen.blue())))
+        if contraste(candidato) >= minimo:
+            break
+    if len(_contrastes) >= 128:
+        _contrastes.clear()
+    _contrastes[par] = candidato.name()
+    return _contrastes[par]
+
+
+_contrastes = {}
+ACENTOS.update({
+    "Lavanda mineral": ("#bda8ed", "#84b4d9"),
+    "Jade nocturno": ("#74d1b0", "#7c9cdf"),
+    "Coral tinta": ("#f4a399", "#bf9ae6"),
+    "Ámbar sereno": ("#efd198", "#7cbec0"),
+})
 
 
 class Tema:
     """Estado visual global, editable desde Ajustes."""
     nombre = "Oscuro"
+    contraste_legible = True
     acento = "Sakura"
     fuente = "Segoe UI"
     tam = 10
@@ -152,7 +201,11 @@ class Tema:
 
     @classmethod
     def c(cls, clave):
-        return BASES[cls.nombre][clave]
+        base = BASES[cls.nombre]
+        valor = base[clave]
+        if cls.contraste_legible and clave in ("text", "muted"):
+            return texto_con_contraste(valor, base["panel_solid"])
+        return valor
 
     @classmethod
     def a1(cls):
@@ -172,6 +225,7 @@ class Tema:
 
 
 AJUSTES = {
+    "contraste_legible": "contraste_legible",
     "titulo_biblioteca": "titulo_biblioteca",
     "tema": "nombre", "acento": "acento", "fuente": "fuente", "tam": "tam",
     "radio": "radio", "anim": "anim", "fondo": "fondo",
@@ -994,6 +1048,8 @@ class CacheImagenes:
             self._espera.clear()
         for w in avisar:
             try:
+                if hasattr(w, "imagen_cache_lista"):
+                    w.imagen_cache_lista(ruta)
                 if w.isVisible():
                     w.update()
             except RuntimeError:                    # el widget ya no existe
@@ -1290,37 +1346,41 @@ class BotonAnimado(QPushButton):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
-        if self.isDown():
-            r.translate(0, 1.5)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+            if self.isDown():
+                r.translate(0, 1.5)
 
-        activo = self.primario or self.isChecked()
-        if activo:
-            base, alto = QColor(Tema.a1()), QColor(Tema.a2())
-            color = mezclar(base, alto, self._h * 0.7)
-            txt = QColor(TEXTO_SOBRE_ACENTO)
-        else:
-            base, alto = QColor(Tema.c("card")), QColor(Tema.a1())
-            color = mezclar(base, alto, self._h * 0.30)
-            txt = QColor(Tema.c("text"))
-        if not self.isEnabled():
-            p.setOpacity(0.45)
+            activo = self.primario or self.isChecked()
+            if activo:
+                base, alto = QColor(Tema.a1()), QColor(Tema.a2())
+                color = mezclar(base, alto, self._h * 0.7)
+                txt = QColor(TEXTO_SOBRE_ACENTO)
+            else:
+                base, alto = QColor(Tema.c("card")), QColor(Tema.a1())
+                color = mezclar(base, alto, self._h * 0.30)
+                txt = QColor(Tema.c("text"))
+            if not self.isEnabled():
+                p.setOpacity(0.45)
 
-        radio = min(Tema.radio * 0.8, r.height() / 2)
-        if self._h > 0.01 and self.isEnabled():          # resplandor de acento al pasar el ratón
-            halo = QColor(Tema.a1())
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            for i, al in ((2.5, 34), (1.5, 62)):
-                halo.setAlpha(al)
-                p.setPen(QPen(halo, 1.6))
-                p.drawRoundedRect(r.adjusted(-i, -i, i, i), radio + i, radio + i)
-        p.setPen(QPen(mezclar(QColor(Tema.c("border")), QColor(Tema.a1()), self._h),
-                      1.2 + 0.8 * self._h))
-        p.setBrush(color)
-        p.drawRoundedRect(r, radio, radio)
-        p.setPen(txt)
-        p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.text())
+            radio = min(Tema.radio * 0.8, r.height() / 2)
+            if self._h > 0.01 and self.isEnabled():          # resplandor de acento al pasar el ratón
+                halo = QColor(Tema.a1())
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                for i, al in ((2.5, 34), (1.5, 62)):
+                    halo.setAlpha(al)
+                    p.setPen(QPen(halo, 1.6))
+                    p.drawRoundedRect(r.adjusted(-i, -i, i, i), radio + i, radio + i)
+            p.setPen(QPen(mezclar(QColor(Tema.c("border")), QColor(Tema.a1()), self._h),
+                          1.2 + 0.8 * self._h))
+            p.setBrush(color)
+            p.drawRoundedRect(r, radio, radio)
+            p.setPen(txt)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.text())
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class AccesoBiblioteca(BotonAnimado):
@@ -1385,46 +1445,50 @@ class BotonRedondo(BotonAnimado):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        m = 6 if self.primario else 3
-        r = QRectF(self.rect()).adjusted(m, m, -m, -m)
-        if Tema.anim:
-            g = 1.5 * self._h
-            r.adjust(-g, -g, g, g)
-        if self.isDown():
-            r.adjust(1.5, 1.5, -1.5, -1.5)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        activo = self.primario or self.isChecked()
-        if not self.isEnabled():
-            p.setOpacity(0.45)
-        p.setPen(Qt.PenStyle.NoPen)
-        if self.primario:                       # halo suave
-            for i in range(6, 0, -2):
-                p.setBrush(con_alfa(a1, 14 + int(14 * self._h)))
-                p.drawEllipse(r.adjusted(-i, -i, i, i))
-        if activo:
-            gr = QLinearGradient(r.topLeft(), r.bottomRight())
-            gr.setColorAt(0, a1)
-            gr.setColorAt(1, a2)
-            p.setBrush(QBrush(gr))
-            p.setPen(QPen(QColor(255, 255, 255, 110), 1.2))
-            txt = QColor(TEXTO_SOBRE_ACENTO)
-        else:
-            p.setBrush(mezclar(QColor(Tema.c("card")), a1, 0.30 * self._h))
-            p.setPen(QPen(mezclar(QColor(Tema.c("border")), a1, self._h), 1.2))
-            txt = QColor(Tema.c("text"))
-        p.drawEllipse(r)
-        if self.icono:
-            lado_ic = r.width() * (0.44 if self.primario else 0.5)
-            dibujar_icono(p, self.icono, r.center(), lado_ic, txt, self.insignia)
-            return
-        f = QFont(p.font())
-        f.setPointSizeF(self.pt or (Tema.tam + (6 if self.primario else 2)))
-        p.setFont(f)
-        p.setPen(txt)
-        dx = 1.5 if (self.primario and self.text() == "▶") else 0
-        p.drawText(r.translated(dx, 0), int(Qt.AlignmentFlag.AlignCenter), self.text())
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            m = 6 if self.primario else 3
+            r = QRectF(self.rect()).adjusted(m, m, -m, -m)
+            if Tema.anim:
+                g = 1.5 * self._h
+                r.adjust(-g, -g, g, g)
+            if self.isDown():
+                r.adjust(1.5, 1.5, -1.5, -1.5)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            activo = self.primario or self.isChecked()
+            if not self.isEnabled():
+                p.setOpacity(0.45)
+            p.setPen(Qt.PenStyle.NoPen)
+            if self.primario:                       # halo suave
+                for i in range(6, 0, -2):
+                    p.setBrush(con_alfa(a1, 14 + int(14 * self._h)))
+                    p.drawEllipse(r.adjusted(-i, -i, i, i))
+            if activo:
+                gr = QLinearGradient(r.topLeft(), r.bottomRight())
+                gr.setColorAt(0, a1)
+                gr.setColorAt(1, a2)
+                p.setBrush(QBrush(gr))
+                p.setPen(QPen(QColor(255, 255, 255, 110), 1.2))
+                txt = QColor(TEXTO_SOBRE_ACENTO)
+            else:
+                p.setBrush(mezclar(QColor(Tema.c("card")), a1, 0.30 * self._h))
+                p.setPen(QPen(mezclar(QColor(Tema.c("border")), a1, self._h), 1.2))
+                txt = QColor(Tema.c("text"))
+            p.drawEllipse(r)
+            if self.icono:
+                lado_ic = r.width() * (0.44 if self.primario else 0.5)
+                dibujar_icono(p, self.icono, r.center(), lado_ic, txt, self.insignia)
+                return
+            f = QFont(p.font())
+            f.setPointSizeF(self.pt or (Tema.tam + (6 if self.primario else 2)))
+            p.setFont(f)
+            p.setPen(txt)
+            dx = 1.5 if (self.primario and self.text() == "▶") else 0
+            p.drawText(r.translated(dx, 0), int(Qt.AlignmentFlag.AlignCenter), self.text())
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class CoverWidget(QWidget):
@@ -1545,35 +1609,39 @@ class CoverWidget(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
-        radio = Tema.radio + 2
-        dibujar_cover(p, r, CACHE_GRANDE.obtener_diferido(self.ruta, 1000, self), radio, self.enc)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, radio, radio)
-        if self.texto and not self.modo_edicion:
-            p.save()
-            p.setClipPath(camino)
-            g = QLinearGradient(r.left(), r.bottom() - 90, r.left(), r.bottom())
-            g.setColorAt(0, QColor(0, 0, 0, 0))
-            g.setColorAt(1, QColor(20, 10, 30, 200))
-            p.fillRect(r, QBrush(g))
-            p.restore()
-            f = QFont(p.font())
-            f.setBold(True)
-            f.setPointSize(Tema.tam + 4)
-            p.setFont(f)
-            p.setPen(QColor("#ffffff"))
-            p.drawText(r.adjusted(14, 0, -14, -12),
-                       Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
-                       self.texto)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        if self.modo_edicion:
-            p.setPen(QPen(QColor(Tema.a2()), 3, Qt.PenStyle.DashLine))
-        else:
-            p.setPen(QPen(QColor(Tema.a1()), 2))
-        p.drawRoundedRect(r, radio, radio)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+            radio = Tema.radio + 2
+            dibujar_cover(p, r, CACHE_GRANDE.obtener_diferido(self.ruta, 1000, self), radio, self.enc)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, radio, radio)
+            if self.texto and not self.modo_edicion:
+                p.save()
+                p.setClipPath(camino)
+                g = QLinearGradient(r.left(), r.bottom() - 90, r.left(), r.bottom())
+                g.setColorAt(0, QColor(0, 0, 0, 0))
+                g.setColorAt(1, QColor(20, 10, 30, 200))
+                p.fillRect(r, QBrush(g))
+                p.restore()
+                f = QFont(p.font())
+                f.setBold(True)
+                f.setPointSize(Tema.tam + 4)
+                p.setFont(f)
+                p.setPen(QColor("#ffffff"))
+                p.drawText(r.adjusted(14, 0, -14, -12),
+                           Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
+                           self.texto)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            if self.modo_edicion:
+                p.setPen(QPen(QColor(Tema.a2()), 3, Qt.PenStyle.DashLine))
+            else:
+                p.setPen(QPen(QColor(Tema.a1()), 2))
+            p.drawRoundedRect(r, radio, radio)
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class TarjetaJuego(QWidget):
@@ -1656,77 +1724,81 @@ class TarjetaJuego(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        h = self._h                       # 0 o 1 al instante (sin animación)
-        r = QRectF(self.rect()).adjusted(7, 9, -7, -7)
-        radio = Tema.radio + 4
-        camino = QPainterPath()
-        camino.addRoundedRect(r, radio, radio)
-        if h > 0.02:                      # resplandor de acento en lugar de «levantar» la tarjeta
-            halo = QColor(Tema.a1())
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            for i, al in ((6, 24), (4, 46), (2, 84)):
-                halo.setAlpha(al)
-                p.setPen(QPen(halo, 2.2))
-                p.drawRoundedRect(r.adjusted(-i, -i, i, i), radio + i, radio + i)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            h = self._h                       # 0 o 1 al instante (sin animación)
+            r = QRectF(self.rect()).adjusted(7, 9, -7, -7)
+            radio = Tema.radio + 4
+            camino = QPainterPath()
+            camino.addRoundedRect(r, radio, radio)
+            if h > 0.02:                      # resplandor de acento en lugar de «levantar» la tarjeta
+                halo = QColor(Tema.a1())
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                for i, al in ((6, 24), (4, 46), (2, 84)):
+                    halo.setAlpha(al)
+                    p.setPen(QPen(halo, 2.2))
+                    p.drawRoundedRect(r.adjusted(-i, -i, i, i), radio + i, radio + i)
 
-        if self.nueva:
-            p.setBrush(mezclar(QColor(Tema.c("card")), QColor(Tema.a1()), 0.18 * self._h))
-            pen = QPen(QColor(Tema.a1()), 2.5, Qt.PenStyle.DashLine)
-            p.setPen(pen)
-            p.drawPath(camino)
-            p.setPen(QColor(Tema.a1()))
+            if self.nueva:
+                p.setBrush(mezclar(QColor(Tema.c("card")), QColor(Tema.a1()), 0.18 * self._h))
+                pen = QPen(QColor(Tema.a1()), 2.5, Qt.PenStyle.DashLine)
+                p.setPen(pen)
+                p.drawPath(camino)
+                p.setPen(QColor(Tema.a1()))
+                f = QFont(p.font())
+                f.setPixelSize(int(r.height() * 0.25))
+                f.setBold(True)
+                p.setFont(f)
+                p.drawText(r.adjusted(0, 0, 0, -r.height() * 0.15),
+                           Qt.AlignmentFlag.AlignCenter, "＋")
+                f.setPixelSize(max(12, int(r.width() * 0.08)))
+                p.setFont(f)
+                p.setPen(QColor(Tema.c("text")))
+                p.drawText(r.adjusted(0, r.height() * 0.45, 0, 0),
+                           Qt.AlignmentFlag.AlignCenter, "Nueva novela")
+                return
+
+            p.save()
+            p.setClipPath(camino)
+            pm = CACHE_GRANDE.obtener_diferido(self.portada, 700, self)
+            dibujar_cover(p, r, pm, 0, self.enc)
+            g = QLinearGradient(r.left(), r.top() + r.height() * 0.55, r.left(), r.bottom())
+            g.setColorAt(0, QColor(25, 12, 40, 0))
+            g.setColorAt(1, QColor(25, 12, 40, 225))
+            p.fillRect(r, QBrush(g))
+            if h > 0.02:                      # luz suave fija en la esquina superior
+                cx = r.left() + r.width() * 0.30
+                cy = r.top() + r.height() * 0.18
+                brillo = QRadialGradient(QPointF(cx, cy), r.width() * 0.9)
+                brillo.setColorAt(0, QColor(255, 255, 255, int(60 * h)))
+                brillo.setColorAt(1, QColor(255, 255, 255, 0))
+                p.fillRect(r, QBrush(brillo))
+            p.restore()
+
             f = QFont(p.font())
-            f.setPixelSize(int(r.height() * 0.25))
             f.setBold(True)
+            f.setPointSizeF(Tema.tam + 1.5)
             p.setFont(f)
-            p.drawText(r.adjusted(0, 0, 0, -r.height() * 0.15),
-                       Qt.AlignmentFlag.AlignCenter, "＋")
-            f.setPixelSize(max(12, int(r.width() * 0.08)))
+            p.setPen(QColor("#ffffff"))
+            titulo = p.fontMetrics().elidedText(
+                self.nombre, Qt.TextElideMode.ElideRight, int(r.width() - 24))
+            p.drawText(QRectF(r.left() + 12, r.bottom() - 54, r.width() - 24, 26),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, titulo)
+            f.setBold(False)
+            f.setPointSizeF(Tema.tam - 1)
             p.setFont(f)
-            p.setPen(QColor(Tema.c("text")))
-            p.drawText(r.adjusted(0, r.height() * 0.45, 0, 0),
-                       Qt.AlignmentFlag.AlignCenter, "Nueva novela")
-            return
+            p.setPen(QColor(Tema.a1()))
+            p.drawText(QRectF(r.left() + 12, r.bottom() - 30, r.width() - 24, 20),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       f"♡ {self.cantidad} capturas")
 
-        p.save()
-        p.setClipPath(camino)
-        pm = CACHE_GRANDE.obtener_diferido(self.portada, 700, self)
-        dibujar_cover(p, r, pm, 0, self.enc)
-        g = QLinearGradient(r.left(), r.top() + r.height() * 0.55, r.left(), r.bottom())
-        g.setColorAt(0, QColor(25, 12, 40, 0))
-        g.setColorAt(1, QColor(25, 12, 40, 225))
-        p.fillRect(r, QBrush(g))
-        if h > 0.02:                      # luz suave fija en la esquina superior
-            cx = r.left() + r.width() * 0.30
-            cy = r.top() + r.height() * 0.18
-            brillo = QRadialGradient(QPointF(cx, cy), r.width() * 0.9)
-            brillo.setColorAt(0, QColor(255, 255, 255, int(60 * h)))
-            brillo.setColorAt(1, QColor(255, 255, 255, 0))
-            p.fillRect(r, QBrush(brillo))
-        p.restore()
-
-        f = QFont(p.font())
-        f.setBold(True)
-        f.setPointSizeF(Tema.tam + 1.5)
-        p.setFont(f)
-        p.setPen(QColor("#ffffff"))
-        titulo = p.fontMetrics().elidedText(
-            self.nombre, Qt.TextElideMode.ElideRight, int(r.width() - 24))
-        p.drawText(QRectF(r.left() + 12, r.bottom() - 54, r.width() - 24, 26),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, titulo)
-        f.setBold(False)
-        f.setPointSizeF(Tema.tam - 1)
-        p.setFont(f)
-        p.setPen(QColor(Tema.a1()))
-        p.drawText(QRectF(r.left() + 12, r.bottom() - 30, r.width() - 24, 20),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                   f"♡ {self.cantidad} capturas")
-
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(mezclar(QColor(Tema.c("border")), QColor(Tema.a1()), h), 1.5 + 2 * h))
-        p.drawPath(camino)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(mezclar(QColor(Tema.c("border")), QColor(Tema.a1()), h), 1.5 + 2 * h))
+            p.drawPath(camino)
+        finally:
+            if p.isActive():
+                p.end()
 
 
 ORDENES_BIB = ("Orden manual", "Nombre A-Z", "Nombre Z-A", "Recién agregadas",
@@ -1867,15 +1939,19 @@ class GridTarjetas(QWidget):
             x = r.right() + esp / 2
         x = max(3.0, min(self.width() - 3.0, x))
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        g = QLinearGradient(x, r.top(), x, r.bottom())
-        g.setColorAt(0, QColor(Tema.a1()))
-        g.setColorAt(1, QColor(Tema.a2()))
-        pen = QPen(QBrush(g), 5)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        p.drawLine(QPointF(x, r.top() + 10), QPointF(x, r.bottom() - 10))
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            g = QLinearGradient(x, r.top(), x, r.bottom())
+            g.setColorAt(0, QColor(Tema.a1()))
+            g.setColorAt(1, QColor(Tema.a2()))
+            pen = QPen(QBrush(g), 5)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawLine(QPointF(x, r.top() + 10), QPointF(x, r.bottom() - 10))
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class Ecualizador(QWidget):
@@ -1900,12 +1976,16 @@ class Ecualizador(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        for i, v in enumerate(self.v):
-            alto = max(4, int(self.height() * v))
-            p.setBrush(QColor(Tema.a1() if i % 2 == 0 else Tema.a2()))
-            p.drawRoundedRect(QRectF(i * 9, self.height() - alto, 6, alto), 3, 3)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            for i, v in enumerate(self.v):
+                alto = max(4, int(self.height() * v))
+                p.setBrush(QColor(Tema.a1() if i % 2 == 0 else Tema.a2()))
+                p.drawRoundedRect(QRectF(i * 9, self.height() - alto, 6, alto), 3, 3)
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class IconoVolumen(QWidget):
@@ -1928,9 +2008,13 @@ class IconoVolumen(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        clave = "vol0" if self.nivel == 0 else ("vol1" if self.nivel < 50 else "vol2")
-        color = QColor(Tema.c("muted") if self.nivel == 0 else Tema.c("text"))
-        dibujar_icono(p, clave, QPointF(self.width() / 2, self.height() / 2), 18, color)
+        try:
+            clave = "vol0" if self.nivel == 0 else ("vol1" if self.nivel < 50 else "vol2")
+            color = QColor(Tema.c("muted") if self.nivel == 0 else Tema.c("text"))
+            dibujar_icono(p, clave, QPointF(self.width() / 2, self.height() / 2), 18, color)
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class Disco(QWidget):
@@ -1961,37 +2045,41 @@ class Disco(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        L = self.LADO
-        c = L / 2
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        # halo
-        p.setPen(Qt.PenStyle.NoPen)
-        for i in range(5, 0, -1):
-            p.setBrush(con_alfa(a1, 10))
-            p.drawEllipse(QRectF(2 - i * 0.6, 2 - i * 0.6, L - 4 + i * 1.2, L - 4 + i * 1.2))
-        # portada girando
-        p.save()
-        p.translate(c, c)
-        p.rotate(self.ang)
-        lado = self.pm.width() / max(1.0, self.pm.devicePixelRatio())
-        p.drawPixmap(QPointF(-lado / 2, -lado / 2), self.pm)
-        p.restore()
-        # surcos y anillo degradado
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(0, 0, 0, 40), 1))
-        for rad in (c - 12, c - 18):
-            p.drawEllipse(QPointF(c, c), rad, rad)
-        gr = QLinearGradient(0, 0, L, L)
-        gr.setColorAt(0, a1)
-        gr.setColorAt(1, a2)
-        p.setPen(QPen(QBrush(gr), 3))
-        p.drawEllipse(QRectF(3, 3, L - 6, L - 6))
-        # centro
-        p.setPen(QPen(QColor(255, 255, 255, 140), 1))
-        p.setBrush(QColor(Tema.c("panel_solid")))
-        p.drawEllipse(QPointF(c, c), 6, 6)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            L = self.LADO
+            c = L / 2
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            # halo
+            p.setPen(Qt.PenStyle.NoPen)
+            for i in range(5, 0, -1):
+                p.setBrush(con_alfa(a1, 10))
+                p.drawEllipse(QRectF(2 - i * 0.6, 2 - i * 0.6, L - 4 + i * 1.2, L - 4 + i * 1.2))
+            # portada girando
+            p.save()
+            p.translate(c, c)
+            p.rotate(self.ang)
+            lado = self.pm.width() / max(1.0, self.pm.devicePixelRatio())
+            p.drawPixmap(QPointF(-lado / 2, -lado / 2), self.pm)
+            p.restore()
+            # surcos y anillo degradado
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 40), 1))
+            for rad in (c - 12, c - 18):
+                p.drawEllipse(QPointF(c, c), rad, rad)
+            gr = QLinearGradient(0, 0, L, L)
+            gr.setColorAt(0, a1)
+            gr.setColorAt(1, a2)
+            p.setPen(QPen(QBrush(gr), 3))
+            p.drawEllipse(QRectF(3, 3, L - 6, L - 6))
+            # centro
+            p.setPen(QPen(QColor(255, 255, 255, 140), 1))
+            p.setBrush(QColor(Tema.c("panel_solid")))
+            p.drawEllipse(QPointF(c, c), 6, 6)
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class Toast(QLabel):
@@ -2075,15 +2163,19 @@ class EfectoClic(QWidget):
         if not self.chispas:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        for x, y, _vx, _vy, vida, col, tam in self.chispas:
-            color = QColor(Tema.a1() if col == 0 else Tema.a2())
-            color.setAlpha(int(255 * max(0.0, vida)))
-            p.setPen(color)
-            f = QFont(p.font())
-            f.setPixelSize(max(6, int(tam * 2 * vida + 4)))
-            p.setFont(f)
-            p.drawText(QRectF(x - 20, y - 20, 40, 40), Qt.AlignmentFlag.AlignCenter, "✦")
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            for x, y, _vx, _vy, vida, col, tam in self.chispas:
+                color = QColor(Tema.a1() if col == 0 else Tema.a2())
+                color.setAlpha(int(255 * max(0.0, vida)))
+                p.setPen(color)
+                f = QFont(p.font())
+                f.setPixelSize(max(6, int(tam * 2 * vida + 4)))
+                p.setFont(f)
+                p.drawText(QRectF(x - 20, y - 20, 40, 40), Qt.AlignmentFlag.AlignCenter, "✦")
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class Particula:
@@ -2148,6 +2240,10 @@ class FondoWidget(QWidget):
             p.restore()
         p.restore()
 
+    def imagen_cache_lista(self, ruta):
+        if ruta in (Tema.fondo, Tema.mascota):
+            self._fondo_clave = None
+
     def _fondo_estatico(self):
         """Color de fondo, imagen o degradados, decoración y mascota: se redibujan solo si algo cambia."""
         W, H = max(1, self.width()), max(1, self.height())
@@ -2159,42 +2255,50 @@ class FondoWidget(QWidget):
         lienzo = QPixmap(int(W * dpr), int(H * dpr))
         lienzo.setDevicePixelRatio(dpr)
         p = QPainter(lienzo)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(QRectF(0, 0, W, H), QColor(Tema.c("bg")))
-        if Tema.fondo and Path(Tema.fondo).exists():
-            pm = CACHE_GRANDE.obtener(Tema.fondo, 2200)
-            if not pm.isNull():
-                p.setOpacity(Tema.fondo_vis / 100)
-                dibujar_cover(p, QRectF(0, 0, W, H), pm, 0)
-                p.setOpacity(1)
-        else:
-            for (x, y, rad, col, al) in (
-                (0.1, 0.1, 0.55, Tema.a1(), 70),
-                (0.95, 0.85, 0.6, Tema.a2(), 60),
-                (0.7, 0.05, 0.35, Tema.a2(), 35),
-                (0.35, 0.95, 0.40, Tema.a1(), 28),
-            ):
-                g = QRadialGradient(QPointF(W * x, H * y), max(W, H) * rad)
-                g.setColorAt(0, con_alfa(col, al))
-                g.setColorAt(1, con_alfa(col, 0))
-                p.fillRect(QRectF(0, 0, W, H), QBrush(g))
+        try:
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.fillRect(QRectF(0, 0, W, H), QColor(Tema.c("bg")))
+            if Tema.fondo and Path(Tema.fondo).exists():
+                pm = CACHE_GRANDE.obtener_diferido(Tema.fondo, 2200, self)
+                if not pm.isNull():
+                    p.setOpacity(Tema.fondo_vis / 100)
+                    dibujar_cover(p, QRectF(0, 0, W, H), pm, 0)
+                    p.setOpacity(1)
+            else:
+                for (x, y, rad, col, al) in (
+                    (0.1, 0.1, 0.55, Tema.a1(), 70),
+                    (0.95, 0.85, 0.6, Tema.a2(), 60),
+                    (0.7, 0.05, 0.35, Tema.a2(), 35),
+                    (0.35, 0.95, 0.40, Tema.a1(), 28),
+                ):
+                    g = QRadialGradient(QPointF(W * x, H * y), max(W, H) * rad)
+                    g.setColorAt(0, con_alfa(col, al))
+                    g.setColorAt(1, con_alfa(col, 0))
+                    p.fillRect(QRectF(0, 0, W, H), QBrush(g))
 
-        self._decoracion(p, W, H)
+            self._decoracion(p, W, H)
 
-        if Tema.mascota and Path(Tema.mascota).exists():
-            pm = CACHE_GRANDE.obtener(Tema.mascota, 1200)
-            if not pm.isNull():
-                alto = min(int(H * 0.6), pm.height())
-                pm = pm.scaledToHeight(alto, Qt.TransformationMode.SmoothTransformation)
-                p.drawPixmap(W - pm.width() - 20, H - pm.height() - 20, pm)
-        p.end()
-        self._fondo_pm, self._fondo_clave = lienzo, clave
-        return lienzo
+            if Tema.mascota and Path(Tema.mascota).exists():
+                pm = CACHE_GRANDE.obtener_diferido(Tema.mascota, 1200, self)
+                if not pm.isNull():
+                    alto = min(int(H * 0.6), pm.height())
+                    pm = pm.scaledToHeight(alto, Qt.TransformationMode.SmoothTransformation)
+                    p.drawPixmap(W - pm.width() - 20, H - pm.height() - 20, pm)
+            p.end()
+            self._fondo_pm, self._fondo_clave = lienzo, clave
+            return lienzo
+        finally:
+            if p.isActive():
+                p.end()
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.drawPixmap(0, 0, self._fondo_estatico())
+        try:
+            p.drawPixmap(0, 0, self._fondo_estatico())
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class Cabecera(QFrame):
@@ -2202,32 +2306,36 @@ class Cabecera(QFrame):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        radio = Tema.radio + 6
-        camino = QPainterPath()
-        camino.addRoundedRect(r, radio, radio)
-        p.save()
-        p.setClipPath(camino)
-        g = QLinearGradient(r.topLeft(), r.topRight())
-        g.setColorAt(0, con_alfa(Tema.a1(), 120))
-        g.setColorAt(1, con_alfa(Tema.a2(), 120))
-        p.fillRect(r, QBrush(g))
-        if Tema.cabecera:
-            banner = CACHE_GRANDE.obtener_diferido(Tema.cabecera, 1500, self)
-            if not banner.isNull():
-                dibujar_cover(p, r, banner, 0)
-        vel = QLinearGradient(r.topLeft(), r.topRight())
-        vel.setColorAt(0, con_alfa(Tema.c("bg"), 235))
-        vel.setColorAt(0.55, con_alfa(Tema.c("bg"), 110))
-        vel.setColorAt(1, con_alfa(Tema.c("bg"), 30))
-        p.fillRect(r, QBrush(vel))
-        p.restore()
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(Tema.c("border")), 1.2))
-        p.drawPath(camino)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            radio = Tema.radio + 6
+            camino = QPainterPath()
+            camino.addRoundedRect(r, radio, radio)
+            p.save()
+            p.setClipPath(camino)
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            g.setColorAt(0, con_alfa(Tema.a1(), 120))
+            g.setColorAt(1, con_alfa(Tema.a2(), 120))
+            p.fillRect(r, QBrush(g))
+            if Tema.cabecera:
+                banner = CACHE_GRANDE.obtener_diferido(Tema.cabecera, 1500, self)
+                if not banner.isNull():
+                    dibujar_cover(p, r, banner, 0)
+            vel = QLinearGradient(r.topLeft(), r.topRight())
+            vel.setColorAt(0, con_alfa(Tema.c("bg"), 235))
+            vel.setColorAt(0.55, con_alfa(Tema.c("bg"), 110))
+            vel.setColorAt(1, con_alfa(Tema.c("bg"), 30))
+            p.fillRect(r, QBrush(vel))
+            p.restore()
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(Tema.c("border")), 1.2))
+            p.drawPath(camino)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 # =========================================================
@@ -2563,27 +2671,31 @@ class ListaGaleria(QListWidget):
         if not self._reordenando or self.count() == 0:
             return
         p = QPainter(self.viewport())
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self._ins is not None:
-            n = self.count()
-            if self._ins < n:
-                r = self.visualRect(self.model().index(self._ins, 0))
-                x = r.left() + 4
-            else:
-                r = self.visualRect(self.model().index(n - 1, 0))
-                x = r.right() - 4
-            g = QLinearGradient(x, r.top(), x, r.bottom())
-            g.setColorAt(0, QColor(Tema.a1()))
-            g.setColorAt(1, QColor(Tema.a2()))
-            pen = QPen(QBrush(g), 5)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            p.setPen(pen)
-            p.drawLine(QPointF(x, r.top() + 12), QPointF(x, r.bottom() - 12))
-        if not self._ghost.isNull():
-            p.setOpacity(0.8)
-            p.drawPixmap(self._cur - QPoint(self._ghost.width() // 2,
-                                            self._ghost.height() // 2), self._ghost)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if self._ins is not None:
+                n = self.count()
+                if self._ins < n:
+                    r = self.visualRect(self.model().index(self._ins, 0))
+                    x = r.left() + 4
+                else:
+                    r = self.visualRect(self.model().index(n - 1, 0))
+                    x = r.right() - 4
+                g = QLinearGradient(x, r.top(), x, r.bottom())
+                g.setColorAt(0, QColor(Tema.a1()))
+                g.setColorAt(1, QColor(Tema.a2()))
+                pen = QPen(QBrush(g), 5)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                p.drawLine(QPointF(x, r.top() + 12), QPointF(x, r.bottom() - 12))
+            if not self._ghost.isNull():
+                p.setOpacity(0.8)
+                p.drawPixmap(self._cur - QPoint(self._ghost.width() // 2,
+                                                self._ghost.height() // 2), self._ghost)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
     def leaveEvent(self, e):
         super().leaveEvent(e)
@@ -2775,8 +2887,8 @@ class CronologiaVista(QWidget):
     """Panel «Cronología»: tus novelas sobre una línea de tiempo según las fechas de inicio y fin
     que anotaste, con horas jugadas, ritmo mensual y récords. Es estático (sin temporizadores)."""
     abrir = Signal(int)
-    FILA = 50
-    ETQ = 250
+    FILA = 86
+    ETQ = 325
     TARJ = 92
 
     def __init__(self):
@@ -2862,8 +2974,11 @@ class CronologiaVista(QWidget):
             d = it["d1"]
             while d <= it["d2"]:
                 k = (d.year, d.month)
-                meses[k] = meses.get(k, 0.0) + por_dia
-                d += un_dia
+                fin_mes = d.replace(day=28) + datetime.timedelta(days=4)
+                fin_mes = fin_mes.replace(day=1)
+                dias = (min(fin_mes, it["d2"] + un_dia) - d).days
+                meses[k] = meses.get(k, 0.0) + dias * por_dia
+                d = fin_mes
         self.mensual = []
         if meses:
             y, m = min(meses)
@@ -2989,194 +3104,181 @@ class CronologiaVista(QWidget):
         L = self._calc(W)
         PAD = L["PAD"]
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        borde = QColor(Tema.c("border"))
-        st = self.stats
-        self._rects = []
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            borde = QColor(Tema.c("border"))
+            st = self.stats
+            self._rects = []
 
-        def coma(x, dec=1):
-            return f"{x:.{dec}f}".replace(".", ",")
+            def coma(x, dec=1):
+                return f"{x:.{dec}f}".replace(".", ",")
 
-        # ---- 2) línea de tiempo
-        self._titulo(p, L["gantt_t"], "⏳ Línea de tiempo",
-                     "clic en una novela para abrirla" if self.items else "")
-        gy = L["gantt"]
-        if not self.items:
-            self._texto(p, QRectF(0, gy, W, 70),
-                        "Aún no hay fechas. Abre una novela y pulsa 📅 para anotar cuándo empezaste, "
-                        "terminaste y cuántas horas jugaste.",
-                        Tema.tam, mu, False, Qt.AlignmentFlag.AlignHCenter)
-        else:
-            un_dia = datetime.timedelta(days=1)
-            hoy = datetime.date.today()
-            d_min = min(i["d1"] for i in self.items) - datetime.timedelta(days=5)
-            d_max = max(i["d2"] for i in self.items) + datetime.timedelta(days=6)
-            span = max(30, (d_max - d_min).days)
-            x0, x1 = PAD + self.ETQ, W - PAD - 14
-            ancho = max(60.0, x1 - x0)
+            # ---- 2) línea de tiempo
+            self._titulo(p, L["gantt_t"], "⏳ Línea de tiempo",
+                         "clic en una novela para abrirla" if self.items else "")
+            gy = L["gantt"]
+            if not self.items:
+                self._texto(p, QRectF(0, gy, W, 70),
+                            "Aún no hay fechas. Abre una novela y pulsa 📅 para anotar cuándo empezaste, "
+                            "terminaste y cuántas horas jugaste.",
+                            Tema.tam, mu, False, Qt.AlignmentFlag.AlignHCenter)
+            else:
+                un_dia = datetime.timedelta(days=1)
+                hoy = datetime.date.today()
+                d_min = min(i["d1"] for i in self.items) - datetime.timedelta(days=5)
+                d_max = max(i["d2"] for i in self.items) + datetime.timedelta(days=6)
+                span = max(30, (d_max - d_min).days)
+                f_nom = QFont(Tema.fuente)
+                f_nom.setPointSizeF(Tema.tam)
+                f_nom.setBold(True)
+                fm_duracion = QFontMetrics(f_nom)
+                margen_duracion = min(230, max(
+                    fm_duracion.horizontalAdvance(
+                        f"{fmt_horas(it['h']) or 'Sin horas'}  ·  {it['dias']} días")
+                    for it in self.items) + 16)
+                x0, x1 = PAD + self.ETQ, W - PAD - margen_duracion
+                ancho = max(60.0, x1 - x0)
 
-            def X(d):
-                return x0 + (d - d_min).days / span * ancho
+                def X(d):
+                    return x0 + (d - d_min).days / span * ancho
 
-            alto_filas = len(self.items) * self.FILA
-            base = gy + 34
-            # fondo del panel
-            panel = QRectF(PAD, gy, W - 2 * PAD, 34 + alto_filas + 6)
+                alto_filas = len(self.items) * self.FILA
+                base = gy + 34
+                # fondo del panel
+                panel = QRectF(PAD, gy, W - 2 * PAD, 34 + alto_filas + 6)
+                cam = QPainterPath()
+                cam.addRoundedRect(panel, Tema.radio, Tema.radio)
+                p.fillPath(cam, con_alfa(Tema.c("card"), 150))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(borde, 1.2))
+                p.drawPath(cam)
+                # meses
+                px_mes = ancho * 30.4 / span
+                paso = max(1, int(ceil(48 / max(1.0, px_mes))))
+                yy, mm, n = d_min.year, d_min.month, 0
+                while True:
+                    d = datetime.date(yy, mm, 1)
+                    if d > d_max:
+                        break
+                    if d >= d_min:
+                        xx = X(d)
+                        p.setPen(QPen(con_alfa(borde, 150), 1))
+                        p.drawLine(QPointF(xx, gy + 30), QPointF(xx, base + alto_filas))
+                        if n % paso == 0:
+                            self._texto(p, QRectF(xx + 3, gy + 2, 60, 15), MESES_ES[mm - 1][:3],
+                                        Tema.tam - 1.5, mu)
+                            if mm == 1 or n == 0:
+                                self._texto(p, QRectF(xx + 3, gy + 15, 60, 14), str(yy),
+                                            Tema.tam - 1.5, a1, True)
+                        n += 1
+                    mm += 1
+                    if mm > 12:
+                        yy, mm = yy + 1, 1
+                # filas
+                for k, it in enumerate(self.items):
+                    y = base + k * self.FILA
+                    fila = QRectF(PAD + 2, y, W - 2 * PAD - 4, self.FILA)
+                    self._rects.append((fila, it["id"], k))
+                    if k == self._hover:
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(con_alfa(a1, 34))
+                        p.drawRoundedRect(fila, 10, 10)
+                    elif k % 2 == 0:
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(con_alfa(a1, 10))
+                        p.drawRoundedRect(fila, 10, 10)
+                    pm = CACHE_GRANDE.obtener_diferido(it["portada"], 200, self)
+                    portada = QRectF(PAD + 10, y + (self.FILA - 66) / 2, 50, 66)
+                    dibujar_cover(p, portada, pm, 9, it["enc"])
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(con_alfa(a1, 160 if k == self._hover else 80), 1.4))
+                    p.drawRoundedRect(portada, 9, 9)
+                    self._texto(p, QRectF(PAD + 72, y + 16, self.ETQ - 80, 24), it["nombre"],
+                                Tema.tam, txt, True)
+                    fin_txt = "en curso" if it["curso"] else fmt_fecha(it["d2"])
+                    self._texto(p, QRectF(PAD + 72, y + 43, self.ETQ - 80, 22),
+                                f"{fmt_fecha(it['d1'])} → {fin_txt}"
+                                + (f"   ★ {fmt_nota(it['nota'])}" if it.get("nota") else ""),
+                                Tema.tam - 2, mu)
+                    # barra
+                    ca, cb = par_galeria(it["nombre"])
+                    bx0, bx1 = X(it["d1"]), X(it["d2"] + un_dia)
+                    bw = max(12.0, bx1 - bx0)
+                    barra = QRectF(bx0, y + 19, bw, self.FILA - 38)
+                    g = QLinearGradient(barra.topLeft(), barra.topRight())
+                    g.setColorAt(0, ca)
+                    g.setColorAt(1, con_alfa(cb, 70) if it["curso"] else cb)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QBrush(g))
+                    p.drawRoundedRect(barra, 9, 9)
+                    if it["curso"]:
+                        p.setBrush(Qt.BrushStyle.NoBrush)
+                        p.setPen(QPen(cb, 1.4, Qt.PenStyle.DashLine))
+                        p.drawRoundedRect(barra, 9, 9)
+                    horas = fmt_horas(it["h"]) or "Sin horas"
+                    dias = str(it["dias"]) + (" día" if it["dias"] == 1 else " días")
+                    destino = QRectF(barra.right() + 7, barra.top(),
+                                     max(0, W - PAD - barra.right() - 10), barra.height())
+                    self._texto(p, destino, f"{horas}  ·  {dias}", Tema.tam, txt, True)
+            # ---- 3) ritmo mensual
+            mejor = ""
+            if self.mensual and max(m[2] for m in self.mensual) > 0:
+                y_, m_, h_ = max(self.mensual, key=lambda m: m[2])
+                mejor = f"mejor mes: {MESES_ES[m_ - 1]} {y_} · {fmt_horas(h_)}"
+            self._titulo(p, L["mes_t"], "📈 Ritmo mensual · horas estimadas", mejor)
+            my = L["mes"]
+            marco = QRectF(PAD, my, W - 2 * PAD, 190)
             cam = QPainterPath()
-            cam.addRoundedRect(panel, Tema.radio, Tema.radio)
+            cam.addRoundedRect(marco, Tema.radio, Tema.radio)
             p.fillPath(cam, con_alfa(Tema.c("card"), 150))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(borde, 1.2))
             p.drawPath(cam)
-            # meses
-            px_mes = ancho * 30.4 / span
-            paso = max(1, int(ceil(48 / max(1.0, px_mes))))
-            yy, mm, n = d_min.year, d_min.month, 0
-            while True:
-                d = datetime.date(yy, mm, 1)
-                if d > d_max:
-                    break
-                if d >= d_min:
-                    xx = X(d)
-                    p.setPen(QPen(con_alfa(borde, 150), 1))
-                    p.drawLine(QPointF(xx, gy + 30), QPointF(xx, base + alto_filas))
-                    if n % paso == 0:
-                        self._texto(p, QRectF(xx + 3, gy + 2, 60, 15), MESES_ES[mm - 1][:3],
-                                    Tema.tam - 1.5, mu)
-                        if mm == 1 or n == 0:
-                            self._texto(p, QRectF(xx + 3, gy + 15, 60, 14), str(yy),
-                                        Tema.tam - 1.5, a1, True)
-                    n += 1
-                mm += 1
-                if mm > 12:
-                    yy, mm = yy + 1, 1
-            # filas
-            f_nom = QFont(Tema.fuente)
-            for k, it in enumerate(self.items):
-                y = base + k * self.FILA
-                fila = QRectF(PAD + 2, y, W - 2 * PAD - 4, self.FILA)
-                self._rects.append((fila, it["id"], k))
-                if k == self._hover:
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(con_alfa(a1, 34))
-                    p.drawRoundedRect(fila, 10, 10)
-                elif k % 2 == 0:
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(con_alfa(a1, 10))
-                    p.drawRoundedRect(fila, 10, 10)
-                pm = CACHE_GRANDE.obtener_diferido(it["portada"], 200, self)
-                portada = QRectF(PAD + 10, y + (self.FILA - 36) / 2, 36, 36)
-                dibujar_cover(p, portada, pm, 9, it["enc"])
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(con_alfa(a1, 160 if k == self._hover else 80), 1.4))
-                p.drawRoundedRect(portada, 9, 9)
-                self._texto(p, QRectF(PAD + 54, y + 5, self.ETQ - 62, 22), it["nombre"],
-                            Tema.tam, txt, True)
-                fin_txt = "en curso" if it["curso"] else fmt_fecha(it["d2"])
-                self._texto(p, QRectF(PAD + 54, y + 25, self.ETQ - 62, 18),
-                            f"{fmt_fecha(it['d1'])} → {fin_txt}"
-                            + (f"   ★ {fmt_nota(it['nota'])}" if it.get("nota") else ""),
-                            Tema.tam - 2, mu)
-                # barra
-                ca, cb = par_galeria(it["nombre"])
-                bx0, bx1 = X(it["d1"]), X(it["d2"] + un_dia)
-                bw = max(12.0, bx1 - bx0)
-                barra = QRectF(bx0, y + 11, bw, self.FILA - 22)
-                g = QLinearGradient(barra.topLeft(), barra.topRight())
-                g.setColorAt(0, ca)
-                g.setColorAt(1, con_alfa(cb, 70) if it["curso"] else cb)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(g))
-                p.drawRoundedRect(barra, 9, 9)
-                if it["curso"]:
-                    p.setBrush(Qt.BrushStyle.NoBrush)
-                    p.setPen(QPen(cb, 1.4, Qt.PenStyle.DashLine))
-                    p.drawRoundedRect(barra, 9, 9)
-                h_txt = fmt_horas(it["h"])
-                variantes = []
-                if h_txt:
-                    variantes.append(f"⏱ {h_txt} · {it['dias']} d" + ("  ▶" if it["curso"] else ""))
-                    variantes.append(f"⏱ {h_txt}")
-                variantes.append(f"{it['dias']} d")
-                f_nom.setPointSizeF(Tema.tam - 1)
-                f_nom.setBold(True)
-                fm = QFontMetrics(f_nom)
-                puesto = False
-                for v_ in variantes:
-                    if fm.horizontalAdvance(v_) + 18 <= bw:
-                        self._texto(p, barra.adjusted(9, 0, -6, 0), v_, Tema.tam - 1,
-                                    QColor(TEXTO_SOBRE_ACENTO), True)
-                        puesto = True
-                        break
-                if not puesto:
-                    v_ = variantes[0]
-                    tw = fm.horizontalAdvance(v_) + 12
-                    if bx0 + bw + 6 + tw < W - 4:
-                        self._texto(p, QRectF(bx0 + bw + 6, y + 11, tw, self.FILA - 22), v_,
-                                    Tema.tam - 1, txt, True)
-                    else:
-                        self._texto(p, QRectF(bx0 - tw - 4, y + 11, tw, self.FILA - 22), v_,
-                                    Tema.tam - 1, txt, True, Qt.AlignmentFlag.AlignRight)
-            # marca de «hoy»
-            if d_min <= hoy <= d_max:
-                xh = X(hoy)
-                p.setPen(QPen(con_alfa(a1, 200), 1.6, Qt.PenStyle.DashLine))
-                p.drawLine(QPointF(xh, gy + 28), QPointF(xh, base + alto_filas))
-                self._texto(p, QRectF(xh - 30, gy + 14, 60, 14), "hoy", Tema.tam - 2, a1, True,
+            if not self.mensual or max(m[2] for m in self.mensual) <= 0:
+                self._texto(p, marco, "Anota las horas jugadas de tus novelas (botón 📅 dentro de cada una) "
+                            "y aquí verás cuánto jugaste cada mes.", Tema.tam, mu, False,
                             Qt.AlignmentFlag.AlignHCenter)
+            else:
+                area = QRectF(marco.left() + 14, marco.top() + 26, marco.width() - 28, 190 - 26 - 42)
+                mx = max(m[2] for m in self.mensual)
+                for fraccion in (.25, .5, .75, 1.0):
+                    gy = area.bottom() - fraccion * area.height()
+                    p.setPen(QPen(con_alfa(borde, 120), 1, Qt.PenStyle.DotLine))
+                    p.drawLine(QPointF(area.left(), gy), QPointF(area.right(), gy))
+                n = len(self.mensual)
+                slot = area.width() / n
+                bw = min(52.0, slot * 0.68)
+                p.setPen(QPen(con_alfa(borde, 200), 1.2))
+                p.drawLine(QPointF(area.left(), area.bottom()), QPointF(area.right(), area.bottom()))
+                for k, (y_, m_, h_) in enumerate(self.mensual):
+                    cx = area.left() + slot * (k + 0.5)
+                    if h_ > 0:
+                        alto = max(4.0, area.height() * h_ / mx)
+                        r = QRectF(cx - bw / 2, area.bottom() - alto, bw, alto)
+                        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+                        g.setColorAt(0, a1)
+                        g.setColorAt(1, a2)
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(QBrush(g))
+                        p.drawRoundedRect(r, 6, 6)
+                        if slot >= 24:
+                            self._texto(p, QRectF(cx - 30, r.top() - 17, 60, 16), str(int(round(h_))),
+                                        Tema.tam - 1.5, txt, True, Qt.AlignmentFlag.AlignHCenter)
+                    nombre_mes = MESES_ES[m_ - 1][:3] if slot >= 30 else MESES_ES[m_ - 1][0].upper()
+                    self._texto(p, QRectF(cx - 30, area.bottom() + 3, 60, 15), nombre_mes,
+                                Tema.tam - 1.5, mu, False, Qt.AlignmentFlag.AlignHCenter)
+                    if m_ == 1 or k == 0:
+                        self._texto(p, QRectF(cx - 30, area.bottom() + 18, 60, 15), str(y_),
+                                    Tema.tam - 1.5, a1, True, Qt.AlignmentFlag.AlignHCenter)
 
-        # ---- 3) ritmo mensual
-        mejor = ""
-        if self.mensual and max(m[2] for m in self.mensual) > 0:
-            y_, m_, h_ = max(self.mensual, key=lambda m: m[2])
-            mejor = f"mejor mes: {MESES_ES[m_ - 1]} {y_} · {fmt_horas(h_)}"
-        self._titulo(p, L["mes_t"], "📈 Ritmo mensual (horas)", mejor)
-        my = L["mes"]
-        marco = QRectF(PAD, my, W - 2 * PAD, 190)
-        cam = QPainterPath()
-        cam.addRoundedRect(marco, Tema.radio, Tema.radio)
-        p.fillPath(cam, con_alfa(Tema.c("card"), 150))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(borde, 1.2))
-        p.drawPath(cam)
-        if not self.mensual or max(m[2] for m in self.mensual) <= 0:
-            self._texto(p, marco, "Anota las horas jugadas de tus novelas (botón 📅 dentro de cada una) "
-                        "y aquí verás cuánto jugaste cada mes.", Tema.tam, mu, False,
-                        Qt.AlignmentFlag.AlignHCenter)
-        else:
-            area = QRectF(marco.left() + 14, marco.top() + 26, marco.width() - 28, 190 - 26 - 42)
-            mx = max(m[2] for m in self.mensual)
-            n = len(self.mensual)
-            slot = area.width() / n
-            bw = min(52.0, slot * 0.68)
-            p.setPen(QPen(con_alfa(borde, 200), 1.2))
-            p.drawLine(QPointF(area.left(), area.bottom()), QPointF(area.right(), area.bottom()))
-            for k, (y_, m_, h_) in enumerate(self.mensual):
-                cx = area.left() + slot * (k + 0.5)
-                if h_ > 0:
-                    alto = max(4.0, area.height() * h_ / mx)
-                    r = QRectF(cx - bw / 2, area.bottom() - alto, bw, alto)
-                    g = QLinearGradient(r.topLeft(), r.bottomLeft())
-                    g.setColorAt(0, a1)
-                    g.setColorAt(1, a2)
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(QBrush(g))
-                    p.drawRoundedRect(r, 6, 6)
-                    if slot >= 24:
-                        self._texto(p, QRectF(cx - 30, r.top() - 17, 60, 16), str(int(round(h_))),
-                                    Tema.tam - 1.5, txt, True, Qt.AlignmentFlag.AlignHCenter)
-                nombre_mes = MESES_ES[m_ - 1][:3] if slot >= 30 else MESES_ES[m_ - 1][0].upper()
-                self._texto(p, QRectF(cx - 30, area.bottom() + 3, 60, 15), nombre_mes,
-                            Tema.tam - 1.5, mu, False, Qt.AlignmentFlag.AlignHCenter)
-                if m_ == 1 or k == 0:
-                    self._texto(p, QRectF(cx - 30, area.bottom() + 18, 60, 15), str(y_),
-                                Tema.tam - 1.5, a1, True, Qt.AlignmentFlag.AlignHCenter)
-
-        p.end()
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
     # ---------------- ratón
     def mouseMoveEvent(self, e):
@@ -3322,190 +3424,194 @@ class DatosNovelasVista(QWidget):
         L = self._calc(W)
         PAD = L["PAD"]
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        borde = QColor(Tema.c("border"))
-        st = self.crono.stats
-        self._rects = []
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            borde = QColor(Tema.c("border"))
+            st = self.crono.stats
+            self._rects = []
 
-        def coma(x, dec=1):
-            return f"{x:.{dec}f}".replace(".", ",")
+            def coma(x, dec=1):
+                return f"{x:.{dec}f}".replace(".", ",")
 
-        # ---- 1) resumen
-        self._titulo(p, L["res_t"], "📊 Resumen general")
-        horas = st["horas"]
-        mejor = self.top[0] if self.top else None
-        tarjetas = [
-            ("📚", "Novelas", str(len(self.nov)),
-             f"{st['con_fechas']} con fechas" + (f" · {st['incompletas']} sin fin"
-                                                   if st["incompletas"] else "")),
-            ("⏱", "Horas jugadas", fmt_horas(horas) or "—",
-             f"{st['sin_horas']} sin horas anotadas" if st["sin_horas"]
-             else (f"≈ {coma(horas / 24)} días sin parar" if horas else "anota horas en cada novela")),
-            ("📅", "Días de juego", str(st["dias"]),
-             f"desde {fmt_fecha(st['desde'])}" if st["desde"] else "añade fechas a tus novelas"),
-            ("⚡", "Ritmo medio", f"{coma(st['ritmo'])} h/día" if st["ritmo"] else "—",
-             "horas por día de juego"),
-            ("🎭", "A la vez", str(st["simult"]), "máx. novelas en paralelo"),
-            ("⭐", "Nota media", f"{coma(self.media)}/10" if self.n_cal else "—",
-             f"{self.n_cal} calificadas · {len(self.nov) - self.n_cal} sin nota"),
-            ("🏆", "Tu favorita", f"{fmt_nota(mejor['nota'])}/10" if mejor else "—",
-             mejor["nombre"] if mejor else "califica tus novelas"),
-        ]
-        cols = L["cols"]
-        cw = (W - 2 * PAD - (cols - 1) * 12) / cols
-        for k, (emo, tit, val, sub) in enumerate(tarjetas):
-            r = QRectF(PAD + (k % cols) * (cw + 12), L["res"] + (k // cols) * (self.TARJ + 12),
-                       cw, self.TARJ)
-            self._tarjeta(p, r, emo, tit, val, sub, a1, a2)
-            if k == 6 and mejor:
-                self._rects.append((r, mejor["id"], 900))
+            # ---- 1) resumen
+            self._titulo(p, L["res_t"], "📊 Resumen general")
+            horas = st["horas"]
+            mejor = self.top[0] if self.top else None
+            tarjetas = [
+                ("📚", "Novelas", str(len(self.nov)),
+                 f"{st['con_fechas']} con fechas" + (f" · {st['incompletas']} sin fin"
+                                                       if st["incompletas"] else "")),
+                ("⏱", "Horas jugadas", fmt_horas(horas) or "—",
+                 f"{st['sin_horas']} sin horas anotadas" if st["sin_horas"]
+                 else (f"≈ {coma(horas / 24)} días sin parar" if horas else "anota horas en cada novela")),
+                ("📅", "Días de juego", str(st["dias"]),
+                 f"desde {fmt_fecha(st['desde'])}" if st["desde"] else "añade fechas a tus novelas"),
+                ("⚡", "Ritmo medio", f"{coma(st['ritmo'])} h/día" if st["ritmo"] else "—",
+                 "horas por día de juego"),
+                ("🎭", "A la vez", str(st["simult"]), "máx. novelas en paralelo"),
+                ("⭐", "Nota media", f"{coma(self.media)}/10" if self.n_cal else "—",
+                 f"{self.n_cal} calificadas · {len(self.nov) - self.n_cal} sin nota"),
+                ("🏆", "Tu favorita", f"{fmt_nota(mejor['nota'])}/10" if mejor else "—",
+                 mejor["nombre"] if mejor else "califica tus novelas"),
+            ]
+            cols = L["cols"]
+            cw = (W - 2 * PAD - (cols - 1) * 12) / cols
+            for k, (emo, tit, val, sub) in enumerate(tarjetas):
+                r = QRectF(PAD + (k % cols) * (cw + 12), L["res"] + (k // cols) * (self.TARJ + 12),
+                           cw, self.TARJ)
+                self._tarjeta(p, r, emo, tit, val, sub, a1, a2)
+                if k == 6 and mejor:
+                    self._rects.append((r, mejor["id"], 900))
 
-        # ---- 2) notas: histograma + mejor calificadas
-        self._titulo(p, L["nota_t"], "⭐ Tus notas",
-                     f"media {coma(self.media)}/10" if self.n_cal else "")
-        ny = L["nota"]
-        if L["dos"]:
-            ancho = (W - 2 * PAD - 12) / 2.0
-            r_h = QRectF(PAD, ny, ancho, 210)
-            r_t = QRectF(PAD + ancho + 12, ny, ancho, 5 * 56 + 20)
-        else:
-            r_h = QRectF(PAD, ny, W - 2 * PAD, 210)
-            r_t = QRectF(PAD, ny + 222, W - 2 * PAD, 5 * 56 + 20)
-        self._marco(p, r_h, borde)
-        if not self.n_cal:
-            self._texto(p, r_h, "Califica tus novelas (botón ☆ dentro de cada una) y aquí verás "
-                        "cómo se reparten tus notas.", Tema.tam, mu, False,
-                        Qt.AlignmentFlag.AlignHCenter)
-        else:
-            area = QRectF(r_h.left() + 16, r_h.top() + 30, r_h.width() - 32, r_h.height() - 66)
-            mx = max(self.hist)
-            slot = area.width() / 10.0
-            bw = min(40.0, slot * 0.66)
-            p.setPen(QPen(con_alfa(borde, 200), 1.2))
-            p.drawLine(QPointF(area.left(), area.bottom()), QPointF(area.right(), area.bottom()))
-            for k, c in enumerate(self.hist):
-                cx = area.left() + slot * (k + 0.5)
-                if c:
-                    alto = max(5.0, area.height() * c / mx)
-                    r = QRectF(cx - bw / 2, area.bottom() - alto, bw, alto)
-                    g = QLinearGradient(r.topLeft(), r.bottomLeft())
+            # ---- 2) notas: histograma + mejor calificadas
+            self._titulo(p, L["nota_t"], "⭐ Tus notas",
+                         f"media {coma(self.media)}/10" if self.n_cal else "")
+            ny = L["nota"]
+            if L["dos"]:
+                ancho = (W - 2 * PAD - 12) / 2.0
+                r_h = QRectF(PAD, ny, ancho, 210)
+                r_t = QRectF(PAD + ancho + 12, ny, ancho, 5 * 56 + 20)
+            else:
+                r_h = QRectF(PAD, ny, W - 2 * PAD, 210)
+                r_t = QRectF(PAD, ny + 222, W - 2 * PAD, 5 * 56 + 20)
+            self._marco(p, r_h, borde)
+            if not self.n_cal:
+                self._texto(p, r_h, "Califica tus novelas (botón ☆ dentro de cada una) y aquí verás "
+                            "cómo se reparten tus notas.", Tema.tam, mu, False,
+                            Qt.AlignmentFlag.AlignHCenter)
+            else:
+                area = QRectF(r_h.left() + 16, r_h.top() + 30, r_h.width() - 32, r_h.height() - 66)
+                mx = max(self.hist)
+                slot = area.width() / 10.0
+                bw = min(40.0, slot * 0.66)
+                p.setPen(QPen(con_alfa(borde, 200), 1.2))
+                p.drawLine(QPointF(area.left(), area.bottom()), QPointF(area.right(), area.bottom()))
+                for k, c in enumerate(self.hist):
+                    cx = area.left() + slot * (k + 0.5)
+                    if c:
+                        alto = max(5.0, area.height() * c / mx)
+                        r = QRectF(cx - bw / 2, area.bottom() - alto, bw, alto)
+                        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+                        g.setColorAt(0, a1)
+                        g.setColorAt(1, a2)
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(QBrush(g))
+                        p.drawRoundedRect(r, 6, 6)
+                        self._texto(p, QRectF(cx - 24, r.top() - 18, 48, 16), str(c), Tema.tam - 1,
+                                    txt, True, Qt.AlignmentFlag.AlignHCenter)
+                    self._texto(p, QRectF(cx - 24, area.bottom() + 4, 48, 18), str(k + 1),
+                                Tema.tam - 0.5, mu, False, Qt.AlignmentFlag.AlignHCenter)
+            self._marco(p, r_t, borde)
+            self._texto(p, QRectF(r_t.left() + 16, r_t.top() + 4, r_t.width() - 32, 24),
+                        "Mejor calificadas", Tema.tam, mu, True)
+            for k, n in enumerate(self.top):
+                fila = QRectF(r_t.left() + 8, r_t.top() + 30 + k * 56, r_t.width() - 16, 52)
+                idx = 800 + k
+                if idx == self._hover:
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(con_alfa(a1, 34))
+                    p.drawRoundedRect(fila, 10, 10)
+                self._rects.append((fila, n["id"], idx))
+                self._texto(p, QRectF(fila.left() + 4, fila.top(), 26, fila.height()), str(k + 1),
+                            Tema.tam + 3, a1, True, Qt.AlignmentFlag.AlignHCenter)
+                self._portada(p, QRectF(fila.left() + 34, fila.top() + 5, 42, 42), n, a1,
+                              idx == self._hover)
+                self._texto(p, QRectF(fila.left() + 86, fila.top() + 5, fila.width() - 170, 22),
+                            n["nombre"], Tema.tam, txt, True)
+                self._texto(p, QRectF(fila.left() + 86, fila.top() + 27, fila.width() - 170, 18),
+                            fmt_horas(n["horas"]) or "sin horas anotadas", Tema.tam - 1.5, mu)
+                self._texto(p, QRectF(fila.right() - 82, fila.top(), 76, fila.height()),
+                            f"★ {fmt_nota(n['nota'])}", Tema.tam + 3, a1, True,
+                            Qt.AlignmentFlag.AlignRight)
+
+            # ---- 3) horas por novela
+            self._titulo(p, L["hor_t"], "⏱ Horas por novela",
+                         "tus más largas" if self.por_horas else "")
+            marco = QRectF(PAD, L["hor"], W - 2 * PAD, max(1, len(self.por_horas)) * 40 + 18)
+            self._marco(p, marco, borde)
+            if not self.por_horas:
+                self._texto(p, marco, "Anota las horas jugadas de tus novelas para compararlas aquí.",
+                            Tema.tam, mu, False, Qt.AlignmentFlag.AlignHCenter)
+            else:
+                mxh = self.por_horas[0]["horas"]
+                for k, n in enumerate(self.por_horas):
+                    y = marco.top() + 9 + k * 40
+                    fila = QRectF(marco.left() + 6, y, marco.width() - 12, 38)
+                    idx = 700 + k
+                    if idx == self._hover:
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(con_alfa(a1, 34))
+                        p.drawRoundedRect(fila, 9, 9)
+                    self._rects.append((fila, n["id"], idx))
+                    self._portada(p, QRectF(fila.left() + 6, y + 3, 32, 32), n, a1, idx == self._hover)
+                    nom_w = min(230.0, fila.width() * 0.32)
+                    self._texto(p, QRectF(fila.left() + 46, y, nom_w, 38), n["nombre"], Tema.tam, txt,
+                                True)
+                    bx = fila.left() + 46 + nom_w + 8
+                    bmax = max(40.0, fila.right() - bx - 150)
+                    bw = max(8.0, bmax * n["horas"] / mxh)
+                    g = QLinearGradient(bx, 0, bx + bw, 0)
                     g.setColorAt(0, a1)
                     g.setColorAt(1, a2)
                     p.setPen(Qt.PenStyle.NoPen)
                     p.setBrush(QBrush(g))
-                    p.drawRoundedRect(r, 6, 6)
-                    self._texto(p, QRectF(cx - 24, r.top() - 18, 48, 16), str(c), Tema.tam - 1,
-                                txt, True, Qt.AlignmentFlag.AlignHCenter)
-                self._texto(p, QRectF(cx - 24, area.bottom() + 4, 48, 18), str(k + 1),
-                            Tema.tam - 0.5, mu, False, Qt.AlignmentFlag.AlignHCenter)
-        self._marco(p, r_t, borde)
-        self._texto(p, QRectF(r_t.left() + 16, r_t.top() + 4, r_t.width() - 32, 24),
-                    "Mejor calificadas", Tema.tam, mu, True)
-        for k, n in enumerate(self.top):
-            fila = QRectF(r_t.left() + 8, r_t.top() + 30 + k * 56, r_t.width() - 16, 52)
-            idx = 800 + k
-            if idx == self._hover:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(con_alfa(a1, 34))
-                p.drawRoundedRect(fila, 10, 10)
-            self._rects.append((fila, n["id"], idx))
-            self._texto(p, QRectF(fila.left() + 4, fila.top(), 26, fila.height()), str(k + 1),
-                        Tema.tam + 3, a1, True, Qt.AlignmentFlag.AlignHCenter)
-            self._portada(p, QRectF(fila.left() + 34, fila.top() + 5, 42, 42), n, a1,
-                          idx == self._hover)
-            self._texto(p, QRectF(fila.left() + 86, fila.top() + 5, fila.width() - 170, 22),
-                        n["nombre"], Tema.tam, txt, True)
-            self._texto(p, QRectF(fila.left() + 86, fila.top() + 27, fila.width() - 170, 18),
-                        fmt_horas(n["horas"]) or "sin horas anotadas", Tema.tam - 1.5, mu)
-            self._texto(p, QRectF(fila.right() - 82, fila.top(), 76, fila.height()),
-                        f"★ {fmt_nota(n['nota'])}", Tema.tam + 3, a1, True,
-                        Qt.AlignmentFlag.AlignRight)
+                    p.drawRoundedRect(QRectF(bx, y + 11, bw, 16), 8, 8)
+                    self._texto(p, QRectF(bx + bw + 8, y, 80, 38), fmt_horas(n["horas"]), Tema.tam - 0.5,
+                                txt, True)
+                    if n["nota"]:
+                        self._texto(p, QRectF(fila.right() - 66, y, 60, 38), f"★ {fmt_nota(n['nota'])}",
+                                    Tema.tam, a1, True, Qt.AlignmentFlag.AlignRight)
 
-        # ---- 3) horas por novela
-        self._titulo(p, L["hor_t"], "⏱ Horas por novela",
-                     "tus más largas" if self.por_horas else "")
-        marco = QRectF(PAD, L["hor"], W - 2 * PAD, max(1, len(self.por_horas)) * 40 + 18)
-        self._marco(p, marco, borde)
-        if not self.por_horas:
-            self._texto(p, marco, "Anota las horas jugadas de tus novelas para compararlas aquí.",
-                        Tema.tam, mu, False, Qt.AlignmentFlag.AlignHCenter)
-        else:
-            mxh = self.por_horas[0]["horas"]
-            for k, n in enumerate(self.por_horas):
-                y = marco.top() + 9 + k * 40
-                fila = QRectF(marco.left() + 6, y, marco.width() - 12, 38)
-                idx = 700 + k
-                if idx == self._hover:
+            # ---- 4) por año
+            self._titulo(p, L["anio_t"], "🗓 Por año", "según el año en que terminaste")
+            marco = QRectF(PAD, L["anio"], W - 2 * PAD, max(1, len(self.anios)) * 36 + 18)
+            self._marco(p, marco, borde)
+            if not self.anios:
+                self._texto(p, marco, "Aún no hay novelas con fechas.", Tema.tam, mu, False,
+                            Qt.AlignmentFlag.AlignHCenter)
+            else:
+                mxa = max(max(a[2] for a in self.anios), 0.1)
+                for k, (anio, cuenta, h) in enumerate(self.anios):
+                    y = marco.top() + 9 + k * 36
+                    self._texto(p, QRectF(marco.left() + 18, y, 60, 34), str(anio), Tema.tam + 1, a1,
+                                True)
+                    bx = marco.left() + 84
+                    bmax = max(40.0, marco.right() - bx - 230)
+                    bw = max(8.0, bmax * h / mxa) if h > 0 else 8.0
+                    g = QLinearGradient(bx, 0, bx + bw, 0)
+                    g.setColorAt(0, a1)
+                    g.setColorAt(1, a2)
                     p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(con_alfa(a1, 34))
-                    p.drawRoundedRect(fila, 9, 9)
-                self._rects.append((fila, n["id"], idx))
-                self._portada(p, QRectF(fila.left() + 6, y + 3, 32, 32), n, a1, idx == self._hover)
-                nom_w = min(230.0, fila.width() * 0.32)
-                self._texto(p, QRectF(fila.left() + 46, y, nom_w, 38), n["nombre"], Tema.tam, txt,
-                            True)
-                bx = fila.left() + 46 + nom_w + 8
-                bmax = max(40.0, fila.right() - bx - 150)
-                bw = max(8.0, bmax * n["horas"] / mxh)
-                g = QLinearGradient(bx, 0, bx + bw, 0)
-                g.setColorAt(0, a1)
-                g.setColorAt(1, a2)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(g))
-                p.drawRoundedRect(QRectF(bx, y + 11, bw, 16), 8, 8)
-                self._texto(p, QRectF(bx + bw + 8, y, 80, 38), fmt_horas(n["horas"]), Tema.tam - 0.5,
-                            txt, True)
-                if n["nota"]:
-                    self._texto(p, QRectF(fila.right() - 66, y, 60, 38), f"★ {fmt_nota(n['nota'])}",
-                                Tema.tam, a1, True, Qt.AlignmentFlag.AlignRight)
+                    p.setBrush(QBrush(g))
+                    p.drawRoundedRect(QRectF(bx, y + 9, bw, 16), 8, 8)
+                    self._texto(p, QRectF(bx + bw + 10, y, marco.right() - bx - bw - 20, 34),
+                                f"{cuenta} {'novela' if cuenta == 1 else 'novelas'}"
+                                + (f" · {fmt_horas(h)}" if h > 0 else ""), Tema.tam - 0.5, txt, True)
 
-        # ---- 4) por año
-        self._titulo(p, L["anio_t"], "🗓 Por año", "según el año en que terminaste")
-        marco = QRectF(PAD, L["anio"], W - 2 * PAD, max(1, len(self.anios)) * 36 + 18)
-        self._marco(p, marco, borde)
-        if not self.anios:
-            self._texto(p, marco, "Aún no hay novelas con fechas.", Tema.tam, mu, False,
-                        Qt.AlignmentFlag.AlignHCenter)
-        else:
-            mxa = max(max(a[2] for a in self.anios), 0.1)
-            for k, (anio, cuenta, h) in enumerate(self.anios):
-                y = marco.top() + 9 + k * 36
-                self._texto(p, QRectF(marco.left() + 18, y, 60, 34), str(anio), Tema.tam + 1, a1,
-                            True)
-                bx = marco.left() + 84
-                bmax = max(40.0, marco.right() - bx - 230)
-                bw = max(8.0, bmax * h / mxa) if h > 0 else 8.0
-                g = QLinearGradient(bx, 0, bx + bw, 0)
-                g.setColorAt(0, a1)
-                g.setColorAt(1, a2)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(g))
-                p.drawRoundedRect(QRectF(bx, y + 9, bw, 16), 8, 8)
-                self._texto(p, QRectF(bx + bw + 10, y, marco.right() - bx - bw - 20, 34),
-                            f"{cuenta} {'novela' if cuenta == 1 else 'novelas'}"
-                            + (f" · {fmt_horas(h)}" if h > 0 else ""), Tema.tam - 0.5, txt, True)
-
-        # ---- 5) récords
-        recs = self.crono.records
-        self._titulo(p, L["rec_t"], "🏅 Récords de tu historial")
-        if not recs:
-            self._texto(p, QRectF(0, L["rec"], W, 50),
-                        "Los récords aparecen en cuanto anotes fechas y horas en tus novelas.",
-                        Tema.tam, mu, False, Qt.AlignmentFlag.AlignHCenter)
-        else:
-            cr = L["cols_r"]
-            cw = (W - 2 * PAD - (cr - 1) * 12) / cr
-            for k, (emo, tit, val, nom, jid) in enumerate(recs):
-                r = QRectF(PAD + (k % cr) * (cw + 12), L["rec"] + (k // cr) * (self.TARJ + 12),
-                           cw, self.TARJ)
-                self._tarjeta(p, r, emo, tit, val, nom, a1, a2)
-                if jid >= 0:
-                    self._rects.append((r, jid, 500 + k))
-        p.end()
+            # ---- 5) récords
+            recs = self.crono.records
+            self._titulo(p, L["rec_t"], "🏅 Récords de tu historial")
+            if not recs:
+                self._texto(p, QRectF(0, L["rec"], W, 50),
+                            "Los récords aparecen en cuanto anotes fechas y horas en tus novelas.",
+                            Tema.tam, mu, False, Qt.AlignmentFlag.AlignHCenter)
+            else:
+                cr = L["cols_r"]
+                cw = (W - 2 * PAD - (cr - 1) * 12) / cr
+                for k, (emo, tit, val, nom, jid) in enumerate(recs):
+                    r = QRectF(PAD + (k % cr) * (cw + 12), L["rec"] + (k // cr) * (self.TARJ + 12),
+                               cw, self.TARJ)
+                    self._tarjeta(p, r, emo, tit, val, nom, a1, a2)
+                    if jid >= 0:
+                        self._rects.append((r, jid, 500 + k))
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
     # ---------------- ratón
     def mouseMoveEvent(self, e):
@@ -3848,82 +3954,86 @@ class FichaHeroina(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio, Tema.radio)
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, mezclar(card, a1, 0.10))
-        g.setColorAt(1, mezclar(card, a2, 0.04))
-        p.fillPath(camino, QBrush(g))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(borde, 1.2))
-        p.drawPath(camino)
-        if self.hint:
-            f = QFont(Tema.fuente)
-            f.setPointSizeF(max(8.0, Tema.tam - 1))
-            p.setFont(f)
-            p.setPen(mu)
-            p.drawText(r.adjusted(14, 8, -14, -8),
-                       int(Qt.AlignmentFlag.AlignCenter.value | Qt.TextFlag.TextWordWrap.value), self.hint)
-            return
-        y = r.top() + 7
-        for i, (icono, etiqueta, valor, pill, grande) in enumerate(self.filas):
-            fila = QRectF(r.left() + 12, y, r.width() - 24, self.ALTO_FILA)
-            if i:
-                p.setPen(QPen(con_alfa(borde, 170), 1))
-                p.drawLine(QPointF(fila.left(), y), QPointF(fila.right(), y))
-            d = 36.0                                           # icono en círculo
-            ic = QRectF(fila.left(), fila.center().y() - d / 2, d, d)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(con_alfa(a1, 46))
-            p.drawEllipse(ic)
-            f = QFont(Tema.fuente)
-            f.setPixelSize(17)
-            f.setBold(True)
-            p.setFont(f)
-            p.setPen(a1)
-            p.drawText(ic, int(Qt.AlignmentFlag.AlignCenter), icono)
-            x = ic.right() + 12
-            w = fila.right() - x
-            f = QFont(Tema.fuente)                             # etiqueta
-            f.setPixelSize(10)
-            f.setBold(True)
-            f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.2)
-            p.setFont(f)
-            p.setPen(a1)
-            p.drawText(QRectF(x, y + 7, w, 16), int(Qt.AlignmentFlag.AlignLeft
-                                                    | Qt.AlignmentFlag.AlignVCenter), etiqueta)
-            if pill:                                           # «faltan N días»
-                fp = QFont(Tema.fuente)
-                fp.setPixelSize(10)
-                fp.setBold(True)
-                p.setFont(fp)
-                pw = QFontMetrics(fp).horizontalAdvance(pill) + 14
-                pr = QRectF(fila.right() - pw, y + 7, pw, 17)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio, Tema.radio)
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, mezclar(card, a1, 0.10))
+            g.setColorAt(1, mezclar(card, a2, 0.04))
+            p.fillPath(camino, QBrush(g))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(borde, 1.2))
+            p.drawPath(camino)
+            if self.hint:
+                f = QFont(Tema.fuente)
+                f.setPointSizeF(max(8.0, Tema.tam - 1))
+                p.setFont(f)
+                p.setPen(mu)
+                p.drawText(r.adjusted(14, 8, -14, -8),
+                           int(Qt.AlignmentFlag.AlignCenter.value | Qt.TextFlag.TextWordWrap.value), self.hint)
+                return
+            y = r.top() + 7
+            for i, (icono, etiqueta, valor, pill, grande) in enumerate(self.filas):
+                fila = QRectF(r.left() + 12, y, r.width() - 24, self.ALTO_FILA)
+                if i:
+                    p.setPen(QPen(con_alfa(borde, 170), 1))
+                    p.drawLine(QPointF(fila.left(), y), QPointF(fila.right(), y))
+                d = 36.0                                           # icono en círculo
+                ic = QRectF(fila.left(), fila.center().y() - d / 2, d, d)
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(con_alfa(a1, 40))
-                p.drawRoundedRect(pr, 8.5, 8.5)
+                p.setBrush(con_alfa(a1, 46))
+                p.drawEllipse(ic)
+                f = QFont(Tema.fuente)
+                f.setPixelSize(17)
+                f.setBold(True)
+                p.setFont(f)
                 p.setPen(a1)
-                p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), pill)
-            if isinstance(valor, list):                        # apodos: una etiqueta por apodo
-                self._chips(p, valor, x, y + 24, w, a1, txt)
+                p.drawText(ic, int(Qt.AlignmentFlag.AlignCenter), icono)
+                x = ic.right() + 12
+                w = fila.right() - x
+                f = QFont(Tema.fuente)                             # etiqueta
+                f.setPixelSize(10)
+                f.setBold(True)
+                f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.2)
+                p.setFont(f)
+                p.setPen(a1)
+                p.drawText(QRectF(x, y + 7, w, 16), int(Qt.AlignmentFlag.AlignLeft
+                                                        | Qt.AlignmentFlag.AlignVCenter), etiqueta)
+                if pill:                                           # «faltan N días»
+                    fp = QFont(Tema.fuente)
+                    fp.setPixelSize(10)
+                    fp.setBold(True)
+                    p.setFont(fp)
+                    pw = QFontMetrics(fp).horizontalAdvance(pill) + 14
+                    pr = QRectF(fila.right() - pw, y + 7, pw, 17)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(con_alfa(a1, 40))
+                    p.drawRoundedRect(pr, 8.5, 8.5)
+                    p.setPen(a1)
+                    p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), pill)
+                if isinstance(valor, list):                        # apodos: una etiqueta por apodo
+                    self._chips(p, valor, x, y + 24, w, a1, txt)
+                    y += self.ALTO_FILA
+                    continue
+                f = QFont(Tema.fuente)                             # valor
+                f.setPointSizeF(Tema.tam + (4 if grande else 1))
+                f.setBold(True)
+                p.setFont(f)
+                p.setPen(txt)
+                p.drawText(QRectF(x, y + 23, w, 26),
+                           int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                           QFontMetrics(f).elidedText(valor, Qt.TextElideMode.ElideRight, int(w)))
                 y += self.ALTO_FILA
-                continue
-            f = QFont(Tema.fuente)                             # valor
-            f.setPointSizeF(Tema.tam + (4 if grande else 1))
-            f.setBold(True)
-            p.setFont(f)
-            p.setPen(txt)
-            p.drawText(QRectF(x, y + 23, w, 26),
-                       int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                       QFontMetrics(f).elidedText(valor, Qt.TextElideMode.ElideRight, int(w)))
-            y += self.ALTO_FILA
-        p.end()
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class TopHeroinas(QWidget):
@@ -4220,70 +4330,74 @@ class TopHeroinas(QWidget):
     # ---------- dibujo
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        W = self.width()
-        n = len(self.orden)
-        if n == 0:
-            p.setFont(self._f(Tema.tam + 3))
-            p.setPen(QColor(Tema.c("muted")))
-            p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter), self.vacio)
-            return
-        t = time.monotonic() - self._t0
-        vis = self._prev or self.orden
-        self._vis_actual = vis
-        self._zonas = []
-        dest = self._destinos(vis)
-        r1 = self._rect(vis[0], dest)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            W = self.width()
+            n = len(self.orden)
+            if n == 0:
+                p.setFont(self._f(Tema.tam + 3))
+                p.setPen(QColor(Tema.c("muted")))
+                p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter), self.vacio)
+                return
+            t = time.monotonic() - self._t0
+            vis = self._prev or self.orden
+            self._vis_actual = vis
+            self._zonas = []
+            dest = self._destinos(vis)
+            r1 = self._rect(vis[0], dest)
 
-        halo = QRadialGradient(QPointF(r1.center().x(), 170), 400)      # resplandor dorado
-        halo.setColorAt(0, con_alfa(PODIO[1][0], 55))
-        halo.setColorAt(1, con_alfa(PODIO[1][0], 0))
-        p.fillRect(QRectF(0, 0, W, self.ALTO_PODIO), QBrush(halo))
+            halo = QRadialGradient(QPointF(r1.center().x(), 170), 400)      # resplandor dorado
+            halo.setColorAt(0, con_alfa(PODIO[1][0], 55))
+            halo.setColorAt(1, con_alfa(PODIO[1][0], 0))
+            p.fillRect(QRectF(0, 0, W, self.ALTO_PODIO), QBrush(halo))
 
-        base_y = dest[vis[0]].bottom() + 4                                # suelo del podio
-        suelo = QLinearGradient(W * 0.04, 0, W * 0.96, 0)
-        suelo.setColorAt(0, con_alfa(Tema.a1(), 0))
-        suelo.setColorAt(0.5, QColor(Tema.a1()))
-        suelo.setColorAt(1, con_alfa(Tema.a2(), 0))
-        p.setPen(QPen(QBrush(suelo), 3))
-        p.drawLine(QPointF(W * 0.04, base_y), QPointF(W * 0.96, base_y))
+            base_y = dest[vis[0]].bottom() + 4                                # suelo del podio
+            suelo = QLinearGradient(W * 0.04, 0, W * 0.96, 0)
+            suelo.setColorAt(0, con_alfa(Tema.a1(), 0))
+            suelo.setColorAt(0.5, QColor(Tema.a1()))
+            suelo.setColorAt(1, con_alfa(Tema.a2(), 0))
+            p.setPen(QPen(QBrush(suelo), 3))
+            p.drawLine(QPointF(W * 0.04, base_y), QPointF(W * 0.96, base_y))
 
-        if n > 3:                                                         # separador
-            f = self._f(px=12, bold=True, esp=2)
-            txt = "SIGUIENTES PUESTOS"
-            tw = QFontMetrics(f).horizontalAdvance(txt) + 26
-            self._txt(p, (W - tw) / 2, base_y + 8, tw, 22, txt, f,
-                      QColor(Tema.c("muted")), Qt.AlignmentFlag.AlignCenter)
-            p.setPen(QPen(con_alfa(Tema.c("border"), 200), 1.5))
-            p.drawLine(QPointF(W * 0.04, base_y + 19), QPointF((W - tw) / 2, base_y + 19))
-            p.drawLine(QPointF((W + tw) / 2, base_y + 19), QPointF(W * 0.96, base_y + 19))
+            if n > 3:                                                         # separador
+                f = self._f(px=12, bold=True, esp=2)
+                txt = "SIGUIENTES PUESTOS"
+                tw = QFontMetrics(f).horizontalAdvance(txt) + 26
+                self._txt(p, (W - tw) / 2, base_y + 8, tw, 22, txt, f,
+                          QColor(Tema.c("muted")), Qt.AlignmentFlag.AlignCenter)
+                p.setPen(QPen(con_alfa(Tema.c("border"), 200), 1.5))
+                p.drawLine(QPointF(W * 0.04, base_y + 19), QPointF((W - tw) / 2, base_y + 19))
+                p.drawLine(QPointF((W + tw) / 2, base_y + 19), QPointF(W * 0.96, base_y + 19))
 
-        if W >= 820:                                                      # leyenda de colores
-            self._leyenda(p, [(CAT_COLOR[c], c) for c in CATEGORIAS], W * 0.96, base_y + 11,
-                          "der")
-        self._paneles_laterales(p, vis, dest)
+            if W >= 820:                                                      # leyenda de colores
+                self._leyenda(p, [(CAT_COLOR[c], c) for c in CATEGORIAS], W * 0.96, base_y + 11,
+                              "der")
+            self._paneles_laterales(p, vis, dest)
 
-        for rank, hid in enumerate(vis, 1):
-            if hid == self._arr:
-                continue
-            r = self._rect(hid, dest)
-            hover = hid == self._hover and self._arr is None
-            if hover and Tema.anim:
-                r = r.translated(0, -4)
-            if rank <= 3:
-                self._podio(p, rank, self.items[hid], r, t, hover)
-            else:
-                self._fila(p, rank, self.items[hid], r, hover)
+            for rank, hid in enumerate(vis, 1):
+                if hid == self._arr:
+                    continue
+                r = self._rect(hid, dest)
+                hover = hid == self._hover and self._arr is None
+                if hover and Tema.anim:
+                    r = r.translated(0, -4)
+                if rank <= 3:
+                    self._podio(p, rank, self.items[hid], r, t, hover)
+                else:
+                    self._fila(p, rank, self.items[hid], r, hover)
 
-        if self._arr is not None:
-            hueco = dest[self._arr].adjusted(4, 4, -4, -4)
-            p.setBrush(con_alfa(Tema.a1(), 28))
-            p.setPen(QPen(QColor(Tema.a1()), 2, Qt.PenStyle.DashLine))
-            p.drawRoundedRect(hueco, 16, 16)
-            self._fantasma(p, vis.index(self._arr) + 1, self.items[self._arr])
-        p.end()
+            if self._arr is not None:
+                hueco = dest[self._arr].adjusted(4, 4, -4, -4)
+                p.setBrush(con_alfa(Tema.a1(), 28))
+                p.setPen(QPen(QColor(Tema.a1()), 2, Qt.PenStyle.DashLine))
+                p.drawRoundedRect(hueco, 16, 16)
+                self._fantasma(p, vis.index(self._arr) + 1, self.items[self._arr])
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
     def _avatar(self, p, hid, centro, rad):
         pm = self.av.get(hid)
@@ -4414,14 +4528,14 @@ class TopHeroinas(QWidget):
     def _panel_terceras(self, p, r, lado):
         """4 terceros puestos al azar por panel. Se sortean de nuevo cada vez que entras a
         «Heroínas de heroínas». Doble clic en una fila: ir a su galería."""
-        self._marco_panel(p, r, "🥉  TERCEROS PUESTOS")
+        self._marco_panel(p, r, "✦  MENCIONES HONORÍFICAS")
         txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
         bronce = QColor(PODIO[3][0])
         lista = self.terceras[lado]
         if not lista:
-            msg = ("Aún no hay terceros puestos libres.\nAparecen cuando una novela tiene 3 o "
+            msg = ("Aquí aparecen los cuartos puestos de novelas con 4 o "
                    "más heroínas." if lado == 0 or not self.terceras[0]
-                   else "Ya salieron todos los terceros puestos en el otro panel.")
+                   else "Las menciones disponibles están en el otro panel.")
             p.setFont(self._f(max(8.0, Tema.tam - 1)))
             p.setPen(mu)
             p.drawText(r.adjusted(16, 46, -16, -12),
@@ -4449,7 +4563,7 @@ class TopHeroinas(QWidget):
             wr = fila.right() - 10 - xt
             self._txt(p, xt, fila.top() + 9, wr, 20, it["nombre"],
                       self._f(Tema.tam, bold=True), txt)
-            self._txt(p, xt, fila.top() + 31, wr, 18, f"🥉 3.º de {it['juego']}",
+            self._txt(p, xt, fila.top() + 31, wr, 18, f"🎖  {it['juego']}",
                       self._f(max(7.5, Tema.tam - 1)),
                       bronce if Tema.nombre == "Oscuro" else bronce.darker(130))
             self._zonas.append((it["id"], fila))
@@ -5064,39 +5178,43 @@ class TopCapturas(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        if not self.orden:
-            f = QFont(Tema.fuente)
-            f.setPointSize(Tema.tam + 1)
-            p.setFont(f)
-            p.setPen(QColor(Tema.c("muted")))
-            p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter),
-                       "🖼\n\n" + self.vacio)
-            return
-        vis = self._prev or self.orden
-        dest = self._destinos(vis)
-        zona = QRectF(e.rect()).adjusted(-40, -40, 40, 40)      # solo lo que está a la vista
-        for rank, cid in enumerate(vis, 1):
-            if cid == self._arr:
-                continue
-            r = self._rect(cid, dest)
-            if not r.intersects(zona):
-                continue
-            hover = cid == self._hover and self._arr is None
-            if hover and Tema.anim:
-                r = r.translated(0, -3)
-            try:
-                self._tarjeta(p, rank, self.items[cid], r, hover)
-            except Exception:
-                registrar_error_ui("TopCapturas._tarjeta")
-        if self._arr is not None:
-            p.setBrush(con_alfa(Tema.a1(), 28))
-            p.setPen(QPen(QColor(Tema.a1()), 2, Qt.PenStyle.DashLine))
-            p.drawRoundedRect(dest[self._arr].adjusted(3, 3, -3, -3), 14, 14)
-            self._fantasma(p, self.items[self._arr])
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            if not self.orden:
+                f = QFont(Tema.fuente)
+                f.setPointSize(Tema.tam + 1)
+                p.setFont(f)
+                p.setPen(QColor(Tema.c("muted")))
+                p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter),
+                           "🖼\n\n" + self.vacio)
+                return
+            vis = self._prev or self.orden
+            dest = self._destinos(vis)
+            zona = QRectF(e.rect()).adjusted(-40, -40, 40, 40)      # solo lo que está a la vista
+            for rank, cid in enumerate(vis, 1):
+                if cid == self._arr:
+                    continue
+                r = self._rect(cid, dest)
+                if not r.intersects(zona):
+                    continue
+                hover = cid == self._hover and self._arr is None
+                if hover and Tema.anim:
+                    r = r.translated(0, -3)
+                try:
+                    self._tarjeta(p, rank, self.items[cid], r, hover)
+                except Exception:
+                    registrar_error_ui("TopCapturas._tarjeta")
+            if self._arr is not None:
+                p.setBrush(con_alfa(Tema.a1(), 28))
+                p.setPen(QPen(QColor(Tema.a1()), 2, Qt.PenStyle.DashLine))
+                p.drawRoundedRect(dest[self._arr].adjusted(3, 3, -3, -3), 14, 14)
+                self._fantasma(p, self.items[self._arr])
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class TopCapturasMini(TopCapturas):
@@ -5254,45 +5372,49 @@ class VisorGrande(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
-        radio = Tema.radio + 2
-        marco = QPainterPath()
-        marco.addRoundedRect(r, radio, radio)
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, mezclar(card, a1, 0.10))
-        g.setColorAt(1, mezclar(card, a2, 0.05))
-        p.fillPath(marco, QBrush(g))
-        pm = CACHE_GRANDE.obtener_diferido(self.ruta, 1400, self) if self.ruta else QPixmap()
-        if pm.isNull():
-            p.setFont(fnt(Tema.tam + 1))
-            p.setPen(QColor(Tema.c("muted")))
-            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
-                       "🖼")
-        else:
-            zona = r.adjusted(5, 5, -5, -5)
-            esc = min(zona.width() / pm.width(), zona.height() / pm.height())
-            w, h = pm.width() * esc, pm.height() * esc
-            dest = QRectF(zona.center().x() - w / 2, zona.center().y() - h / 2, w, h)
-            ri = 12.0
-            ruta_img = QPainterPath()
-            ruta_img.addRoundedRect(dest, ri, ri)
-            p.save()
-            p.setOpacity(self._t)
-            p.setClipPath(ruta_img)
-            p.drawPixmap(dest, pm, QRectF(pm.rect()))
-            p.restore()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+            radio = Tema.radio + 2
+            marco = QPainterPath()
+            marco.addRoundedRect(r, radio, radio)
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, mezclar(card, a1, 0.10))
+            g.setColorAt(1, mezclar(card, a2, 0.05))
+            p.fillPath(marco, QBrush(g))
+            pm = CACHE_GRANDE.obtener_diferido(self.ruta, 1400, self) if self.ruta else QPixmap()
+            if pm.isNull():
+                p.setFont(fnt(Tema.tam + 1))
+                p.setPen(QColor(Tema.c("muted")))
+                p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
+                           "🖼")
+            else:
+                zona = r.adjusted(5, 5, -5, -5)
+                esc = min(zona.width() / pm.width(), zona.height() / pm.height())
+                w, h = pm.width() * esc, pm.height() * esc
+                dest = QRectF(zona.center().x() - w / 2, zona.center().y() - h / 2, w, h)
+                ri = 12.0
+                ruta_img = QPainterPath()
+                ruta_img.addRoundedRect(dest, ri, ri)
+                p.save()
+                p.setOpacity(self._t)
+                p.setClipPath(ruta_img)
+                p.drawPixmap(dest, pm, QRectF(pm.rect()))
+                p.restore()
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(con_alfa(a1, 170), 2))
+                p.drawRoundedRect(dest, ri, ri)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(con_alfa(a1, 170), 2))
-            p.drawRoundedRect(dest, ri, ri)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(borde, 1.3))
-        p.drawPath(marco)
-        p.end()
+            p.setPen(QPen(borde, 1.3))
+            p.drawPath(marco)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class InfoHeroinaCaptura(QWidget):
@@ -5313,54 +5435,58 @@ class InfoHeroinaCaptura(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        radio = min(r.height() / 2, Tema.radio + 8)
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, mezclar(card, a1, 0.14))
-        g.setColorAt(1, mezclar(card, a2, 0.08))
-        p.setBrush(QBrush(g))
-        p.setPen(QPen(mezclar(borde, a1, 0.35), 1.3))
-        p.drawRoundedRect(r, radio, radio)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            radio = min(r.height() / 2, Tema.radio + 8)
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, mezclar(card, a1, 0.14))
+            g.setColorAt(1, mezclar(card, a2, 0.08))
+            p.setBrush(QBrush(g))
+            p.setPen(QPen(mezclar(borde, a1, 0.35), 1.3))
+            p.drawRoundedRect(r, radio, radio)
 
-        d = self.d
-        lado = r.height() - 14
-        foto = QRectF(r.left() + 8, r.top() + 7, lado, lado)
-        if not d:
-            p.setFont(fnt(Tema.tam - 0.5))
-            p.setPen(QColor(Tema.c("muted")))
-            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
-                       "Elige una captura para ver a qué novela pertenece")
+            d = self.d
+            lado = r.height() - 14
+            foto = QRectF(r.left() + 8, r.top() + 7, lado, lado)
+            if not d:
+                p.setFont(fnt(Tema.tam - 0.5))
+                p.setPen(QColor(Tema.c("muted")))
+                p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
+                           "Elige una captura para ver a qué novela pertenece")
+                p.end()
+                return
+            general = bool(d.get("general"))
+            pm = avatar("" if general else d.get("foto", ""), int(lado * 2),
+                        None if general else d.get("enc"))
+            glow = QColor(a1)
+            glow.setAlpha(60)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(foto.adjusted(-3, -3, 3, 3))
+            p.drawPixmap(foto, pm, QRectF(pm.rect()))
+            ar = QLinearGradient(foto.topLeft(), foto.bottomRight())
+            ar.setColorAt(0, a1)
+            ar.setColorAt(1, a2)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QBrush(ar), 2.4))
+            p.drawEllipse(foto)
+
+            x = foto.right() + 14
+            w = r.right() - x - 16
+            nombre = "Sin heroína" if general else d.get("nombre", "")
+            texto_el(p, x, r.top() + 9, w, 24, nombre, fnt(Tema.tam + 2.5, bold=True),
+                     QColor(Tema.c("text")))
+            texto_el(p, x, r.top() + 34, w, 20, f"📖 {d.get('juego', '')}",
+                     fnt(max(8.0, Tema.tam - 1)), QColor(Tema.c("muted")))
             p.end()
-            return
-        general = bool(d.get("general"))
-        pm = avatar("" if general else d.get("foto", ""), int(lado * 2),
-                    None if general else d.get("enc"))
-        glow = QColor(a1)
-        glow.setAlpha(60)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(glow)
-        p.drawEllipse(foto.adjusted(-3, -3, 3, 3))
-        p.drawPixmap(foto, pm, QRectF(pm.rect()))
-        ar = QLinearGradient(foto.topLeft(), foto.bottomRight())
-        ar.setColorAt(0, a1)
-        ar.setColorAt(1, a2)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QBrush(ar), 2.4))
-        p.drawEllipse(foto)
-
-        x = foto.right() + 14
-        w = r.right() - x - 16
-        nombre = "Sin heroína" if general else d.get("nombre", "")
-        texto_el(p, x, r.top() + 9, w, 24, nombre, fnt(Tema.tam + 2.5, bold=True),
-                 QColor(Tema.c("text")))
-        texto_el(p, x, r.top() + 34, w, 20, f"📖 {d.get('juego', '')}",
-                 fnt(max(8.0, Tema.tam - 1)), QColor(Tema.c("muted")))
-        p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class PanelCaptura(QWidget):
@@ -5624,78 +5750,82 @@ class CabeceraTop(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        col = QColor(CAT_COLOR.get(self.cat, Tema.a1()))
-        a2 = QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio + 2, Tema.radio + 2)
-        g = QLinearGradient(r.topLeft(), r.topRight())
-        g.setColorAt(0, mezclar(card, col, 0.30))
-        g.setColorAt(0.55, mezclar(card, col, 0.08))
-        g.setColorAt(1, mezclar(card, a2, 0.12))
-        p.fillPath(camino, QBrush(g))
-        p.save()                                              # estrella decorativa de fondo
-        p.setClipPath(camino)
-        p.setFont(fnt(px=130, bold=True))
-        p.setPen(con_alfa(col, 28))
-        p.drawText(QRectF(r.right() - 200, r.top() - 16, 210, r.height() + 32),
-                   int(Qt.AlignmentFlag.AlignCenter), "✦")
-        p.restore()
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(mezclar(borde, col, 0.55), 1.4))
-        p.drawPath(camino)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            col = QColor(CAT_COLOR.get(self.cat, Tema.a1()))
+            a2 = QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio + 2, Tema.radio + 2)
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            g.setColorAt(0, mezclar(card, col, 0.30))
+            g.setColorAt(0.55, mezclar(card, col, 0.08))
+            g.setColorAt(1, mezclar(card, a2, 0.12))
+            p.fillPath(camino, QBrush(g))
+            p.save()                                              # estrella decorativa de fondo
+            p.setClipPath(camino)
+            p.setFont(fnt(px=130, bold=True))
+            p.setPen(con_alfa(col, 28))
+            p.drawText(QRectF(r.right() - 200, r.top() - 16, 210, r.height() + 32),
+                       int(Qt.AlignmentFlag.AlignCenter), "✦")
+            p.restore()
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(mezclar(borde, col, 0.55), 1.4))
+            p.drawPath(camino)
 
-        c = QPointF(r.left() + 52, r.center().y())            # medalla con el número de parte
-        rad = 30.0
-        gm = QLinearGradient(c.x() - rad, c.y() - rad, c.x() + rad, c.y() + rad)
-        gm.setColorAt(0, col.lighter(118))
-        gm.setColorAt(1, col.darker(125))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 60))
-        p.drawEllipse(c + QPointF(0, 2), rad, rad)
-        p.setPen(QPen(QColor(255, 255, 255, 220), 2.5))
-        p.setBrush(QBrush(gm))
-        p.drawEllipse(c, rad, rad)
-        p.setFont(fnt(px=30, bold=True))
-        p.setPen(QColor(TEXTO_SOBRE_ACENTO))
-        p.drawText(QRectF(c.x() - rad, c.y() - rad, rad * 2, rad * 2),
-                   int(Qt.AlignmentFlag.AlignCenter), str(self.parte))
+            c = QPointF(r.left() + 52, r.center().y())            # medalla con el número de parte
+            rad = 30.0
+            gm = QLinearGradient(c.x() - rad, c.y() - rad, c.x() + rad, c.y() + rad)
+            gm.setColorAt(0, col.lighter(118))
+            gm.setColorAt(1, col.darker(125))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 60))
+            p.drawEllipse(c + QPointF(0, 2), rad, rad)
+            p.setPen(QPen(QColor(255, 255, 255, 220), 2.5))
+            p.setBrush(QBrush(gm))
+            p.drawEllipse(c, rad, rad)
+            p.setFont(fnt(px=30, bold=True))
+            p.setPen(QColor(TEXTO_SOBRE_ACENTO))
+            p.drawText(QRectF(c.x() - rad, c.y() - rad, rad * 2, rad * 2),
+                       int(Qt.AlignmentFlag.AlignCenter), str(self.parte))
 
-        x, w = r.left() + 100, r.width() - 116
-        texto_el(p, x, r.top() + 11, w, 18, f"PARTE {self.parte} DE 4",
-                 fnt(px=11, bold=True, esp=2.0), _legible(col))
-        texto_el(p, x, r.top() + 29, w, 32, f"Top {self.cat}", fnt(Tema.tam + 8, bold=True), txt)
-        texto_el(p, x, r.top() + 62, w, 20, DESC_CAT.get(self.cat, ""),
-                 fnt(max(8.0, Tema.tam - 1)), mu)
+            x, w = r.left() + 100, r.width() - 116
+            texto_el(p, x, r.top() + 11, w, 18, f"PARTE {self.parte} DE 4",
+                     fnt(px=11, bold=True, esp=2.0), _legible(col))
+            texto_el(p, x, r.top() + 29, w, 32, f"Top {self.cat}", fnt(Tema.tam + 8, bold=True), txt)
+            texto_el(p, x, r.top() + 62, w, 20, DESC_CAT.get(self.cat, ""),
+                     fnt(max(8.0, Tema.tam - 1)), mu)
 
-        chips = [f"🖼 {self.n} {'captura' if self.n == 1 else 'capturas'}"]
-        if self.novelas:
-            chips.append(f"📖 {self.novelas} {'novela' if self.novelas == 1 else 'novelas'}")
-        if self.heroinas:
-            chips.append(f"💗 {self.heroinas} {'heroína' if self.heroinas == 1 else 'heroínas'}")
-        fc = fnt(px=12, bold=True)
-        fm = QFontMetrics(fc)
-        visibles, tot = [], 0.0
-        for t in chips:
-            a = fm.horizontalAdvance(t) + 24
-            if not visibles or tot + a + 8 <= r.width() - 430:
-                visibles.append((t, a))
-                tot += a + 8
-        x0 = r.right() - 18 - tot + 8
-        for t, a in visibles:
-            pr = QRectF(x0, r.center().y() - 14, a, 28)
-            p.setPen(QPen(con_alfa(col, 150), 1.2))
-            p.setBrush(con_alfa(col, 48))
-            p.drawRoundedRect(pr, 14, 14)
-            p.setFont(fc)
-            p.setPen(txt)
-            p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), t)
-            x0 += a + 8
-        p.end()
+            chips = [f"🖼 {self.n} {'captura' if self.n == 1 else 'capturas'}"]
+            if self.novelas:
+                chips.append(f"📖 {self.novelas} {'novela' if self.novelas == 1 else 'novelas'}")
+            if self.heroinas:
+                chips.append(f"💗 {self.heroinas} {'heroína' if self.heroinas == 1 else 'heroínas'}")
+            fc = fnt(px=12, bold=True)
+            fm = QFontMetrics(fc)
+            visibles, tot = [], 0.0
+            for t in chips:
+                a = fm.horizontalAdvance(t) + 24
+                if not visibles or tot + a + 8 <= r.width() - 430:
+                    visibles.append((t, a))
+                    tot += a + 8
+            x0 = r.right() - 18 - tot + 8
+            for t, a in visibles:
+                pr = QRectF(x0, r.center().y() - 14, a, 28)
+                p.setPen(QPen(con_alfa(col, 150), 1.2))
+                p.setBrush(con_alfa(col, 48))
+                p.drawRoundedRect(pr, 14, 14)
+                p.setFont(fc)
+                p.setPen(txt)
+                p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), t)
+                x0 += a + 8
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class FilaInfo(QWidget):
@@ -5727,64 +5857,68 @@ class FilaInfo(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio, Tema.radio)
-        base = mezclar(card, a1, 0.24 if self.destacada else (0.15 if self._hover else 0.05))
-        g = QLinearGradient(r.topLeft(), r.topRight())
-        g.setColorAt(0, base)
-        g.setColorAt(1, mezclar(base, a2, 0.16))
-        p.fillPath(camino, QBrush(g))
-        resalta = self._hover or self.destacada
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(a1 if resalta else borde, 2 if resalta else 1.2))
-        p.drawPath(camino)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio, Tema.radio)
+            base = mezclar(card, a1, 0.24 if self.destacada else (0.15 if self._hover else 0.05))
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            g.setColorAt(0, base)
+            g.setColorAt(1, mezclar(base, a2, 0.16))
+            p.fillPath(camino, QBrush(g))
+            resalta = self._hover or self.destacada
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(a1 if resalta else borde, 2 if resalta else 1.2))
+            p.drawPath(camino)
 
-        cy = r.center().y()
-        if self.rank:
-            dibujar_medalla(p, QPointF(r.left() + 34, cy), 22 if self.destacada else 18,
-                            self.rank, self.destacada)
-        ar = 36.0 if self.destacada else 26.0
-        ax = r.left() + 72
-        if self.pm is not None and not self.pm.isNull():
-            p.drawPixmap(QRectF(ax, cy - ar, ar * 2, ar * 2), self.pm, QRectF(self.pm.rect()))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(a1, 2.2))
-        p.drawEllipse(QPointF(ax + ar, cy), ar, ar)
+            cy = r.center().y()
+            if self.rank:
+                dibujar_medalla(p, QPointF(r.left() + 34, cy), 22 if self.destacada else 18,
+                                self.rank, self.destacada)
+            ar = 36.0 if self.destacada else 26.0
+            ax = r.left() + 72
+            if self.pm is not None and not self.pm.isNull():
+                p.drawPixmap(QRectF(ax, cy - ar, ar * 2, ar * 2), self.pm, QRectF(self.pm.rect()))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(a1, 2.2))
+            p.drawEllipse(QPointF(ax + ar, cy), ar, ar)
 
-        x = ax + ar * 2 + 16
-        w = r.right() - x - 14
-        pw = 0.0
-        if self.pill:
-            fp = fnt(px=12, bold=True)
-            pw = QFontMetrics(fp).horizontalAdvance(self.pill) + 22
-            pr = QRectF(r.right() - 14 - pw, cy - 13, pw, 26)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(con_alfa(a1, 72 if self.destacada else 46))
-            p.drawRoundedRect(pr, 13, 13)
-            p.setFont(fp)
-            p.setPen(_legible(a1))
-            p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), self.pill)
-            pw += 10
-        wt = w - pw
-        chico = fnt(max(8.0, Tema.tam - 1.5))
-        if self.destacada:
-            texto_el(p, x, r.top() + 10, wt, 16, self.etiqueta,
-                     fnt(px=10, bold=True, esp=1.6), _legible(a1))
-            texto_el(p, x, r.top() + 26, wt, 30, self.titulo, fnt(Tema.tam + 4, bold=True), txt)
-            texto_el(p, x, r.top() + 58, wt, 18, self.sub, chico, _legible(a1))
-            texto_el(p, x, r.top() + 78, wt, 18, self.sub2, chico, mu)
-        else:
-            texto_el(p, x, r.top() + 8, wt, 24, self.titulo, fnt(Tema.tam + 1, bold=True), txt)
-            texto_el(p, x, r.top() + 32, wt, 18, self.sub, chico, _legible(a1))
-            texto_el(p, x, r.top() + 50, wt, 18, self.sub2, chico, mu)
-        p.end()
+            x = ax + ar * 2 + 16
+            w = r.right() - x - 14
+            pw = 0.0
+            if self.pill:
+                fp = fnt(px=12, bold=True)
+                pw = QFontMetrics(fp).horizontalAdvance(self.pill) + 22
+                pr = QRectF(r.right() - 14 - pw, cy - 13, pw, 26)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(con_alfa(a1, 72 if self.destacada else 46))
+                p.drawRoundedRect(pr, 13, 13)
+                p.setFont(fp)
+                p.setPen(_legible(a1))
+                p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), self.pill)
+                pw += 10
+            wt = w - pw
+            chico = fnt(max(8.0, Tema.tam - 1.5))
+            if self.destacada:
+                texto_el(p, x, r.top() + 10, wt, 16, self.etiqueta,
+                         fnt(px=10, bold=True, esp=1.6), _legible(a1))
+                texto_el(p, x, r.top() + 26, wt, 30, self.titulo, fnt(Tema.tam + 4, bold=True), txt)
+                texto_el(p, x, r.top() + 58, wt, 18, self.sub, chico, _legible(a1))
+                texto_el(p, x, r.top() + 78, wt, 18, self.sub2, chico, mu)
+            else:
+                texto_el(p, x, r.top() + 8, wt, 24, self.titulo, fnt(Tema.tam + 1, bold=True), txt)
+                texto_el(p, x, r.top() + 32, wt, 18, self.sub, chico, _legible(a1))
+                texto_el(p, x, r.top() + 50, wt, 18, self.sub2, chico, mu)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class FilaMedidas(QWidget):
@@ -5903,110 +6037,114 @@ class FilaMedidas(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        t = self._t
-        p.setOpacity(min(1.0, t * 2.0))
-        p.translate(-(1.0 - t) * 48, 0)          # entra deslizándose desde la izquierda
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt = QColor(Tema.c("text"))
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio, Tema.radio)
-        base = mezclar(card, a1, 0.24 if self.destacada else (0.15 if self._hover else 0.05))
-        g = QLinearGradient(r.topLeft(), r.topRight())
-        g.setColorAt(0, base)
-        g.setColorAt(1, mezclar(base, a2, 0.16))
-        p.fillPath(camino, QBrush(g))
-        if self.destacada and 0.0 <= self._brillo <= 1.0:      # brillo que recorre la tarjeta
-            p.save()
-            p.setClipPath(camino)
-            bw = 90.0
-            x0 = r.left() - bw + self._brillo * (r.width() + bw * 2)
-            gb = QLinearGradient(x0, 0, x0 + bw, 0)
-            gb.setColorAt(0, QColor(255, 255, 255, 0))
-            gb.setColorAt(0.5, QColor(255, 255, 255, 60))
-            gb.setColorAt(1, QColor(255, 255, 255, 0))
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            t = self._t
+            p.setOpacity(min(1.0, t * 2.0))
+            p.translate(-(1.0 - t) * 48, 0)          # entra deslizándose desde la izquierda
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt = QColor(Tema.c("text"))
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio, Tema.radio)
+            base = mezclar(card, a1, 0.24 if self.destacada else (0.15 if self._hover else 0.05))
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            g.setColorAt(0, base)
+            g.setColorAt(1, mezclar(base, a2, 0.16))
+            p.fillPath(camino, QBrush(g))
+            if self.destacada and 0.0 <= self._brillo <= 1.0:      # brillo que recorre la tarjeta
+                p.save()
+                p.setClipPath(camino)
+                bw = 90.0
+                x0 = r.left() - bw + self._brillo * (r.width() + bw * 2)
+                gb = QLinearGradient(x0, 0, x0 + bw, 0)
+                gb.setColorAt(0, QColor(255, 255, 255, 0))
+                gb.setColorAt(0.5, QColor(255, 255, 255, 60))
+                gb.setColorAt(1, QColor(255, 255, 255, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(gb))
+                p.drawRect(QRectF(x0, r.top(), bw, r.height()))
+                p.restore()
+            resalta = self._hover or self.destacada
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(a1 if resalta else borde, 2 if resalta else 1.2))
+            p.drawPath(camino)
+
+            if not self.campeona:                                    # barrita «de carrera»
+                bx, by, bt = r.left() + 16, r.bottom() - 10, r.width() - 32
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(con_alfa(a1, 30))
+                p.drawRoundedRect(QRectF(bx, by, bt, 4), 2, 2)
+                gb = QLinearGradient(bx, 0, bx + bt, 0)
+                gb.setColorAt(0, a1)
+                gb.setColorAt(1, a2)
+                p.setBrush(QBrush(gb))
+                p.drawRoundedRect(QRectF(bx, by, max(6.0, bt * max(0.02, min(1.0, self.frac)) * t),
+                                         4), 2, 2)
+            cy = r.top() + (r.height() - (0 if self.campeona else 8)) / 2.0
+
+            if self.campeona:                                        # campeona: franja de color
+                gf = QLinearGradient(0, r.top(), 0, r.bottom())
+                gf.setColorAt(0, a1)
+                gf.setColorAt(1, a2)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(gf))
+                p.drawRoundedRect(QRectF(r.left() + 9, r.top() + 14, 5, r.height() - 28), 2.5, 2.5)
+            else:
+                dibujar_medalla(p, QPointF(r.left() + 34, cy), 22 if self.destacada else 17,
+                                self.rank, self.destacada)
+            ar = 32.0 if self.destacada else 24.0
+            ax = r.left() + (30 if self.campeona else 72)
+            if self.pm is not None and not self.pm.isNull():
+                p.drawPixmap(QRectF(ax, cy - ar, ar * 2, ar * 2), self.pm, QRectF(self.pm.rect()))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(a1, 2.2))
+            p.drawEllipse(QPointF(ax + ar, cy), ar, ar)
+
+            # figura a la derecha
+            figura = QRectF(r.right() - 14 - 56, r.top() + 10, 56,
+                            r.height() - 20 - (0 if self.campeona else 8))
+            if self.modo in ("alta", "baja"):
+                self._medidor(p, figura.adjusted(18, 0, -18, 0), a1, a2)
+            else:
+                self._silueta(p, figura, a1, a2)
+
+            # cifra (cuenta hasta su valor)
+            x = ax + ar * 2 + 16
+            fp = fnt(px=15 if self.destacada else 13, bold=True)
+            fm = QFontMetrics(fp)
+            pw = fm.horizontalAdvance(f"{self.valor}{self.sufijo}") + 26
+            zona_der = figura.left() - 12
+            pr = QRectF(zona_der - pw, cy - 14, pw, 28)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(gb))
-            p.drawRect(QRectF(x0, r.top(), bw, r.height()))
-            p.restore()
-        resalta = self._hover or self.destacada
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(a1 if resalta else borde, 2 if resalta else 1.2))
-        p.drawPath(camino)
+            p.setBrush(con_alfa(a1, 72 if self.destacada else 46))
+            p.drawRoundedRect(pr, 14, 14)
+            p.setFont(fp)
+            p.setPen(_legible(a1))
+            p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter),
+                       f"{int(round(self.valor * t))}{self.sufijo}")
 
-        if not self.campeona:                                    # barrita «de carrera»
-            bx, by, bt = r.left() + 16, r.bottom() - 10, r.width() - 32
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(con_alfa(a1, 30))
-            p.drawRoundedRect(QRectF(bx, by, bt, 4), 2, 2)
-            gb = QLinearGradient(bx, 0, bx + bt, 0)
-            gb.setColorAt(0, a1)
-            gb.setColorAt(1, a2)
-            p.setBrush(QBrush(gb))
-            p.drawRoundedRect(QRectF(bx, by, max(6.0, bt * max(0.02, min(1.0, self.frac)) * t),
-                                     4), 2, 2)
-        cy = r.top() + (r.height() - (0 if self.campeona else 8)) / 2.0
-
-        if self.campeona:                                        # campeona: franja de color
-            gf = QLinearGradient(0, r.top(), 0, r.bottom())
-            gf.setColorAt(0, a1)
-            gf.setColorAt(1, a2)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(gf))
-            p.drawRoundedRect(QRectF(r.left() + 9, r.top() + 14, 5, r.height() - 28), 2.5, 2.5)
-        else:
-            dibujar_medalla(p, QPointF(r.left() + 34, cy), 22 if self.destacada else 17,
-                            self.rank, self.destacada)
-        ar = 32.0 if self.destacada else 24.0
-        ax = r.left() + (30 if self.campeona else 72)
-        if self.pm is not None and not self.pm.isNull():
-            p.drawPixmap(QRectF(ax, cy - ar, ar * 2, ar * 2), self.pm, QRectF(self.pm.rect()))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(a1, 2.2))
-        p.drawEllipse(QPointF(ax + ar, cy), ar, ar)
-
-        # figura a la derecha
-        figura = QRectF(r.right() - 14 - 56, r.top() + 10, 56,
-                        r.height() - 20 - (0 if self.campeona else 8))
-        if self.modo in ("alta", "baja"):
-            self._medidor(p, figura.adjusted(18, 0, -18, 0), a1, a2)
-        else:
-            self._silueta(p, figura, a1, a2)
-
-        # cifra (cuenta hasta su valor)
-        x = ax + ar * 2 + 16
-        fp = fnt(px=15 if self.destacada else 13, bold=True)
-        fm = QFontMetrics(fp)
-        pw = fm.horizontalAdvance(f"{self.valor}{self.sufijo}") + 26
-        zona_der = figura.left() - 12
-        pr = QRectF(zona_der - pw, cy - 14, pw, 28)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(con_alfa(a1, 72 if self.destacada else 46))
-        p.drawRoundedRect(pr, 14, 14)
-        p.setFont(fp)
-        p.setPen(_legible(a1))
-        p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter),
-                   f"{int(round(self.valor * t))}{self.sufijo}")
-
-        # lo que ganó (solo la primera), nombre y novela
-        wt = pr.left() - x - 8
-        mu = QColor(Tema.c("muted"))
-        chico = fnt(max(8.0, Tema.tam - 1.5))
-        if self.etiqueta:
-            texto_el(p, x, cy - 36, wt, 16, self.etiqueta,
-                     fnt(px=10, bold=True, esp=1.6), _legible(a1))
-            texto_el(p, x, cy - 19, wt, 28, self.h["nombre"],
-                     fnt(Tema.tam + 3, bold=True), txt)
-            texto_el(p, x, cy + 10, wt, 18, self.novelas, chico, mu)
-        else:
-            texto_el(p, x, cy - 19, wt, 26, self.h["nombre"],
-                     fnt(Tema.tam + 1, bold=True), txt)
-            texto_el(p, x, cy + 6, wt, 18, self.novelas, chico, mu)
-        p.end()
+            # lo que ganó (solo la primera), nombre y novela
+            wt = pr.left() - x - 8
+            mu = QColor(Tema.c("muted"))
+            chico = fnt(max(8.0, Tema.tam - 1.5))
+            if self.etiqueta:
+                texto_el(p, x, cy - 36, wt, 16, self.etiqueta,
+                         fnt(px=10, bold=True, esp=1.6), _legible(a1))
+                texto_el(p, x, cy - 19, wt, 28, self.h["nombre"],
+                         fnt(Tema.tam + 3, bold=True), txt)
+                texto_el(p, x, cy + 10, wt, 18, self.novelas, chico, mu)
+            else:
+                texto_el(p, x, cy - 19, wt, 26, self.h["nombre"],
+                         fnt(Tema.tam + 1, bold=True), txt)
+                texto_el(p, x, cy + 6, wt, 18, self.novelas, chico, mu)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 COLOR_PLATA, COLOR_BRONCE = "#c9d1dc", "#d08a4a"
@@ -6081,74 +6219,76 @@ class PodioMedidas(QWidget):
 
     def paintEvent(self, ev):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        texto_el(p, 6, 0, self.width() - 12, 26, self.titulo,
-                 fnt(px=13, bold=True, esp=2.0), _legible(a1))
-        metales = (QColor(ORO), QColor(COLOR_PLATA), QColor(COLOR_BRONCE))
-        for i, cx, cw in self._columnas():
-            d = self.e[i]
-            ped, c, r = self._geom(i, cx, cw)
-            metal = metales[i]
-            hov = i == self._hover
-            camino = QPainterPath()
-            camino.addRoundedRect(ped, 16, 16)
-            g = QLinearGradient(ped.topLeft(), ped.bottomLeft())
-            g.setColorAt(0, mezclar(card, metal, 0.42 if hov else 0.30))
-            g.setColorAt(1, mezclar(card, a2, 0.10))
-            p.fillPath(camino, QBrush(g))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(metal, 2.2 if hov else 1.6))
-            p.drawPath(camino)
-            # numeral grande, tenue, detrás del texto
-            p.setFont(fnt(px=92, bold=True))
-            p.setPen(con_alfa(metal, 46))
-            p.drawText(QRectF(ped.right() - 92, ped.top() - 4, 84, ped.height()),
-                       int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                       str(d["rank"]))
-            # foto con aro del color de su medalla
-            halo = QRadialGradient(c, r + 26)
-            halo.setColorAt(0.55, con_alfa(metal, 120 if i == 0 else 70))
-            halo.setColorAt(1, con_alfa(metal, 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(halo))
-            p.drawEllipse(c, r + 26, r + 26)
-            pm = d["pm"]
-            if pm is not None and not pm.isNull():
-                p.drawPixmap(QRectF(c.x() - r, c.y() - r, r * 2, r * 2), pm, QRectF(pm.rect()))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(metal, 5 if i == 0 else 4))
-            p.drawEllipse(c, r + 1, r + 1)
-            if i == 0:
-                p.setFont(fnt(px=30))
-                p.setPen(QColor(ORO))
-                p.drawText(QRectF(c.x() - 30, c.y() - r - 40, 60, 36),
-                           int(Qt.AlignmentFlag.AlignCenter), "👑")
-            # nombre, novela y cifra dentro del pedestal
-            tx, tw = ped.left() + 14, ped.width() - 28
-            if self._t > 0.85:
-                texto_el(p, tx, ped.top() + 10, tw, 26, d["h"]["nombre"],
-                         fnt(Tema.tam + (3 if i == 0 else 1), bold=True), txt,
-                         Qt.AlignmentFlag.AlignLeft)
-                texto_el(p, tx, ped.top() + 36, tw, 18,
-                         " · ".join(d["h"].get("novelas") or []),
-                         fnt(max(8.0, Tema.tam - 1.5)), mu)
-            fp = fnt(px=15 if i == 0 else 13, bold=True)
-            cifra = f"{int(round(d['valor'] * self._t))}{d['suf']}"
-            pw = QFontMetrics(fp).horizontalAdvance(cifra) + 26
-            pr = QRectF(tx, ped.bottom() - 36, pw, 28)
-            if pr.top() > ped.top() + 56:
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            metales = (QColor(ORO), QColor(COLOR_PLATA), QColor(COLOR_BRONCE))
+            for i, cx, cw in self._columnas():
+                d = self.e[i]
+                ped, c, r = self._geom(i, cx, cw)
+                metal = metales[i]
+                hov = i == self._hover
+                camino = QPainterPath()
+                camino.addRoundedRect(ped, 16, 16)
+                g = QLinearGradient(ped.topLeft(), ped.bottomLeft())
+                g.setColorAt(0, mezclar(card, metal, 0.42 if hov else 0.30))
+                g.setColorAt(1, mezclar(card, a2, 0.10))
+                p.fillPath(camino, QBrush(g))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(metal, 2.2 if hov else 1.6))
+                p.drawPath(camino)
+                # numeral grande, tenue, detrás del texto
+                p.setFont(fnt(px=92, bold=True))
+                p.setPen(con_alfa(metal, 46))
+                p.drawText(QRectF(ped.right() - 92, ped.top() - 4, 84, ped.height()),
+                           int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                           str(d["rank"]))
+                # foto con aro del color de su medalla
+                halo = QRadialGradient(c, r + 26)
+                halo.setColorAt(0.55, con_alfa(metal, 120 if i == 0 else 70))
+                halo.setColorAt(1, con_alfa(metal, 0))
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(con_alfa(metal, 90))
-                p.drawRoundedRect(pr, 14, 14)
-                p.setFont(fp)
-                p.setPen(txt)
-                p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), cifra)
-        p.end()
+                p.setBrush(QBrush(halo))
+                p.drawEllipse(c, r + 26, r + 26)
+                pm = d["pm"]
+                if pm is not None and not pm.isNull():
+                    p.drawPixmap(QRectF(c.x() - r, c.y() - r, r * 2, r * 2), pm, QRectF(pm.rect()))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(metal, 5 if i == 0 else 4))
+                p.drawEllipse(c, r + 1, r + 1)
+                if i == 0:
+                    p.setFont(fnt(px=30))
+                    p.setPen(QColor(ORO))
+                    p.drawText(QRectF(c.x() - 30, c.y() - r - 40, 60, 36),
+                               int(Qt.AlignmentFlag.AlignCenter), "👑")
+                # nombre, novela y cifra dentro del pedestal
+                tx, tw = ped.left() + 14, ped.width() - 28
+                if self._t > 0.85:
+                    texto_el(p, tx, ped.top() + 10, tw, 26, d["h"]["nombre"],
+                             fnt(Tema.tam + (3 if i == 0 else 1), bold=True), txt,
+                             Qt.AlignmentFlag.AlignLeft)
+                    texto_el(p, tx, ped.top() + 36, tw, 18,
+                             " · ".join(d["h"].get("novelas") or []),
+                             fnt(max(8.0, Tema.tam - 1.5)), mu)
+                fp = fnt(px=15 if i == 0 else 13, bold=True)
+                cifra = f"{int(round(d['valor'] * self._t))}{d['suf']}"
+                pw = QFontMetrics(fp).horizontalAdvance(cifra) + 26
+                pr = QRectF(tx, ped.bottom() - 36, pw, 28)
+                if pr.top() > ped.top() + 56:
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(con_alfa(metal, 90))
+                    p.drawRoundedRect(pr, 14, 14)
+                    p.setFont(fp)
+                    p.setPen(txt)
+                    p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), cifra)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class TileMedidas(QWidget):
@@ -6200,80 +6340,84 @@ class TileMedidas(QWidget):
 
     def paintEvent(self, ev):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        t = self._t
-        p.setOpacity(min(1.0, t * 2.0))
-        p.translate(0, (1.0 - t) * 14)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio + 2, Tema.radio + 2)
-        base = mezclar(card, a1, 0.18 if self._hover else (0.12 if self.etiqueta else 0.05))
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, base)
-        g.setColorAt(1, mezclar(base, a2, 0.14))
-        p.fillPath(camino, QBrush(g))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(a1 if (self._hover or self.etiqueta) else borde,
-                      2 if self._hover else 1.2))
-        p.drawPath(camino)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            t = self._t
+            p.setOpacity(min(1.0, t * 2.0))
+            p.translate(0, (1.0 - t) * 14)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio + 2, Tema.radio + 2)
+            base = mezclar(card, a1, 0.18 if self._hover else (0.12 if self.etiqueta else 0.05))
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, base)
+            g.setColorAt(1, mezclar(base, a2, 0.14))
+            p.fillPath(camino, QBrush(g))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(a1 if (self._hover or self.etiqueta) else borde,
+                          2 if self._hover else 1.2))
+            p.drawPath(camino)
 
-        # foto vertical + medalla
-        ph = r.height() - 22
-        foto = QRectF(r.left() + 12, r.top() + 9, 66, ph - (0 if self.etiqueta else 4))
-        dibujar_cover(p, foto, CACHE_GRANDE.obtener(self.h["foto"], 200), 12, self.enc)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(a1, 2))
-        p.drawRoundedRect(foto, 12, 12)
-        dibujar_medalla(p, QPointF(foto.left() + 2, foto.top() + 2), 12, self.rank, False)
+            # foto vertical + medalla
+            ph = r.height() - 22
+            foto = QRectF(r.left() + 12, r.top() + 9, 66, ph - (0 if self.etiqueta else 4))
+            dibujar_cover(p, foto, CACHE_GRANDE.obtener_diferido(self.h["foto"], 200, self), 12, self.enc)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(a1, 2))
+            p.drawRoundedRect(foto, 12, 12)
+            dibujar_medalla(p, QPointF(foto.left() + 2, foto.top() + 2), 12, self.rank, False)
 
-        # figura a la derecha
-        figura = QRectF(r.right() - 14 - 40, r.top() + 10, 40, r.height() - 30)
-        if self.modo in ("alta", "baja"):
-            FilaMedidas._medidor(self, p, figura.adjusted(12, 0, -12, 0), a1, a2)
-        else:
-            FilaMedidas._silueta(self, p, figura, a1, a2)
+            # figura a la derecha
+            figura = QRectF(r.right() - 14 - 40, r.top() + 10, 40, r.height() - 30)
+            if self.modo in ("alta", "baja"):
+                FilaMedidas._medidor(self, p, figura.adjusted(12, 0, -12, 0), a1, a2)
+            else:
+                FilaMedidas._silueta(self, p, figura, a1, a2)
 
-        # cifra
-        x = foto.right() + 14
-        fp = fnt(px=14 if self.etiqueta else 13, bold=True)
-        cifra = f"{int(round(self.valor * t))}{self.sufijo}"
-        pw = QFontMetrics(fp).horizontalAdvance(cifra) + 24
-        cy = r.top() + (36 if self.etiqueta else 28)
-        pr = QRectF(figura.left() - 10 - pw, cy - 13, pw, 26)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(con_alfa(a1, 60))
-        p.drawRoundedRect(pr, 13, 13)
-        p.setFont(fp)
-        p.setPen(_legible(a1))
-        p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), cifra)
+            # cifra
+            x = foto.right() + 14
+            fp = fnt(px=14 if self.etiqueta else 13, bold=True)
+            cifra = f"{int(round(self.valor * t))}{self.sufijo}"
+            pw = QFontMetrics(fp).horizontalAdvance(cifra) + 24
+            cy = r.top() + (36 if self.etiqueta else 28)
+            pr = QRectF(figura.left() - 10 - pw, cy - 13, pw, 26)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(con_alfa(a1, 60))
+            p.drawRoundedRect(pr, 13, 13)
+            p.setFont(fp)
+            p.setPen(_legible(a1))
+            p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), cifra)
 
-        wt = pr.left() - x - 8
-        y0 = r.top() + 8
-        if self.etiqueta:
-            texto_el(p, x, y0, figura.left() - x - 8, 18, self.etiqueta,
-                     fnt(px=10, bold=True, esp=1.4), _legible(a1))
-            y0 += 20
-        texto_el(p, x, y0 + 4, wt, 26, self.h["nombre"], fnt(Tema.tam + 1, bold=True), txt)
-        texto_el(p, x, y0 + 30, figura.left() - x - 8, 18, self.novelas,
-                 fnt(max(8.0, Tema.tam - 1.5)), mu)
+            wt = pr.left() - x - 8
+            y0 = r.top() + 8
+            if self.etiqueta:
+                texto_el(p, x, y0, figura.left() - x - 8, 18, self.etiqueta,
+                         fnt(px=10, bold=True, esp=1.4), _legible(a1))
+                y0 += 20
+            texto_el(p, x, y0 + 4, wt, 26, self.h["nombre"], fnt(Tema.tam + 1, bold=True), txt)
+            texto_el(p, x, y0 + 30, figura.left() - x - 8, 18, self.novelas,
+                     fnt(max(8.0, Tema.tam - 1.5)), mu)
 
-        # barra «qué cerca está de la primera»
-        bx, by, bt = x, r.bottom() - 13, figura.left() - x - 10
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(con_alfa(a1, 30))
-        p.drawRoundedRect(QRectF(bx, by, bt, 4), 2, 2)
-        gb = QLinearGradient(bx, 0, bx + bt, 0)
-        gb.setColorAt(0, a1)
-        gb.setColorAt(1, a2)
-        p.setBrush(QBrush(gb))
-        p.drawRoundedRect(QRectF(bx, by, max(6.0, bt * max(0.02, min(1.0, self.frac)) * t), 4),
-                          2, 2)
-        p.end()
+            # barra «qué cerca está de la primera»
+            bx, by, bt = x, r.bottom() - 13, figura.left() - x - 10
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(con_alfa(a1, 30))
+            p.drawRoundedRect(QRectF(bx, by, bt, 4), 2, 2)
+            gb = QLinearGradient(bx, 0, bx + bt, 0)
+            gb.setColorAt(0, a1)
+            gb.setColorAt(1, a2)
+            p.setBrush(QBrush(gb))
+            p.drawRoundedRect(QRectF(bx, by, max(6.0, bt * max(0.02, min(1.0, self.frac)) * t), 4),
+                              2, 2)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class RejillaTiles(QWidget):
@@ -6480,148 +6624,152 @@ class TarjetaSeiyuu(QWidget):
     def paintEvent(self, e):
         self._preparar()
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        rosa = QColor(ROSA_H)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        filas_cab, cab, x0 = self._cabecera(self.width())
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio + 4, Tema.radio + 4)
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, mezclar(card, a2, 0.16))
-        g.setColorAt(1, mezclar(card, a1, 0.05))
-        p.fillPath(camino, QBrush(g))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(mezclar(borde, a2, 0.5), 1.6))
-        p.drawPath(camino)
-
-        fr = self._foto()                                       # foto de la seiyuu
-        halo = QRadialGradient(fr.center(), 90)
-        halo.setColorAt(0, con_alfa(a2, 90))
-        halo.setColorAt(1, con_alfa(a2, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(halo))
-        p.drawEllipse(fr.center(), 90, 90)
-        if self.av is not None:
-            p.drawPixmap(fr, self.av, QRectF(self.av.rect()))
-        else:
-            gp = QLinearGradient(fr.topLeft(), fr.bottomRight())
-            gp.setColorAt(0, a2)
-            gp.setColorAt(1, a1)
-            p.setBrush(QBrush(gp))
-            p.drawEllipse(fr)
-            p.setFont(fnt(px=50))
-            p.setPen(QColor(255, 255, 255, 235))
-            p.drawText(fr, int(Qt.AlignmentFlag.AlignCenter), "🎙")
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(a2, 4))
-        p.drawEllipse(fr.adjusted(-2, -2, 2, 2))
-
-        hs = self.d["heroinas"]
-        x = fr.right() + 22
-        # botón «Datos» (arriba a la derecha) y, a su izquierda, la corona de «más versátil»
-        br = self._boton_datos()
-        p.setPen(QPen(a1 if self._hover_edit else borde, 1.6 if self._hover_edit else 1.2))
-        p.setBrush(mezclar(card, a1, 0.22 if self._hover_edit else 0.08))
-        p.drawRoundedRect(br, 15, 15)
-        p.setFont(fnt(px=13, bold=True))
-        p.setPen(_legible(a1))
-        p.drawText(br, int(Qt.AlignmentFlag.AlignCenter), "✎ Datos")
-        limite = br.left() - 12
-        if self.d.get("corona"):
-            lab = "MÁS VERSÁTIL"
-            fp = fnt(px=12, bold=True, esp=1.2)
-            pw = QFontMetrics(fp).horizontalAdvance(lab) + 26
-            pr = QRectF(br.left() - 12 - pw, 24, pw, 26)
-            p.setPen(QPen(QColor(ORO), 1.3))
-            p.setBrush(QColor(255, 213, 74, 60))
-            p.drawRoundedRect(pr, 13, 13)
-            p.setFont(fp)
-            p.setPen(_legible(QColor("#d99a00")))
-            p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), lab)
-            limite = pr.left() - 12
-        texto_el(p, x, 20, max(60.0, limite - x), 40, self.d["nombre"],
-                 fnt(Tema.tam + 8, bold=True), txt)
-
-        if not filas_cab:
-            texto_el(p, x, 68, r.right() - x - 20, 24,
-                     "Sin datos aún · pulsa «✎ Datos» para añadir cumpleaños, VNDB y redes",
-                     fnt(max(8.5, Tema.tam - 1)), mu)
-        fc = fnt(max(8.5, Tema.tam - 1), bold=True)
-        for etiqueta, y0, chips in filas_cab:
-            texto_el(p, x0, y0, 70, 24, etiqueta, fnt(px=11, bold=True, esp=1.4), mu)
-            for rect, texto, enlace, tipo in chips:
-                hov = bool(enlace) and enlace == self._hover_red
-                color = a1 if enlace else (rosa if etiqueta == "CUMPLE" else a2)
-                p.setPen(QPen(con_alfa(color, 230 if hov else 150), 1.2))
-                p.setBrush(mezclar(card, color, 0.30 if hov else 0.14))
-                p.drawRoundedRect(rect, 12, 12)
-                if tipo:                                  # icono de marca + @usuario
-                    dibujar_icono_red(p, QRectF(rect.x() + 3, rect.y() + 2, 20, 20), tipo)
-                    texto_el(p, rect.x() + 30, rect.y(), rect.width() - 38, rect.height(),
-                             texto, fc, txt)
-                else:
-                    texto_el(p, rect.x() + 11, rect.y(), rect.width() - 22, rect.height(),
-                             texto, fc, txt)
-
-        p.setPen(QPen(con_alfa(borde, 200), 1))
-        p.drawLine(QPointF(20, cab - 14), QPointF(r.right() - 20, cab - 14))
-        for i, h in enumerate(hs):
-            cr = self._chip(i)
-            eroge = bool(h.get("eroge"))
-            cam = QPainterPath()
-            cam.addRoundedRect(cr, 16, 16)
-            hover = i == self._hover
-            if eroge:                                           # recuadro rosado + «H»
-                gr = QLinearGradient(cr.topLeft(), cr.topRight())
-                gr.setColorAt(0, mezclar(card, rosa, 0.34 if hover else 0.24))
-                gr.setColorAt(1, mezclar(card, rosa, 0.14 if hover else 0.08))
-                p.fillPath(cam, QBrush(gr))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(rosa, 2.6 if hover else 1.9))
-            else:
-                p.fillPath(cam, QBrush(mezclar(card, a1, 0.18 if hover else 0.07)))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(a1 if hover else borde, 2 if hover else 1.2))
-            p.drawPath(cam)
-            ar = 27.0
-            pm = self.avs[i] if i < len(self.avs) else None
-            ac = QPointF(cr.left() + 12 + ar, cr.center().y())
-            if pm is not None:
-                p.drawPixmap(QRectF(ac.x() - ar, ac.y() - ar, ar * 2, ar * 2), pm,
-                             QRectF(pm.rect()))
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            rosa = QColor(ROSA_H)
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            filas_cab, cab, x0 = self._cabecera(self.width())
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio + 4, Tema.radio + 4)
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, mezclar(card, a2, 0.16))
+            g.setColorAt(1, mezclar(card, a1, 0.05))
+            p.fillPath(camino, QBrush(g))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(rosa if eroge else a1, 2.5))
-            p.drawEllipse(ac, ar, ar)
-            tx = ac.x() + ar + 14
-            tw = cr.right() - tx - (56 if eroge else 14)
-            texto_el(p, tx, cr.center().y() - 25, tw, 26, h["nombre"],
-                     fnt(Tema.tam + 1, bold=True), txt)
-            texto_el(p, tx, cr.center().y() + 2, tw, 22, "📖 " + h["juego"],
-                     fnt(max(8.5, Tema.tam - 1)), mu)
-            if eroge:
-                bc = QPointF(cr.right() - 28, cr.center().y())
-                halo_h = QRadialGradient(bc, 26)
-                halo_h.setColorAt(0, con_alfa(rosa, 120))
-                halo_h.setColorAt(1, con_alfa(rosa, 0))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(halo_h))
-                p.drawEllipse(bc, 26, 26)
-                gb = QLinearGradient(bc.x(), bc.y() - 16, bc.x(), bc.y() + 16)
-                gb.setColorAt(0, QColor("#ff9cc9"))
-                gb.setColorAt(1, QColor("#ff3d8b"))
-                p.setBrush(QBrush(gb))
-                p.setPen(QPen(QColor(255, 255, 255, 235), 2))
-                p.drawEllipse(bc, 16, 16)
-                p.setFont(fnt(px=18, bold=True))
-                p.setPen(QColor(255, 255, 255))
-                p.drawText(QRectF(bc.x() - 16, bc.y() - 16, 32, 32),
-                           int(Qt.AlignmentFlag.AlignCenter), "H")
-        p.end()
+            p.setPen(QPen(mezclar(borde, a2, 0.5), 1.6))
+            p.drawPath(camino)
+
+            fr = self._foto()                                       # foto de la seiyuu
+            halo = QRadialGradient(fr.center(), 90)
+            halo.setColorAt(0, con_alfa(a2, 90))
+            halo.setColorAt(1, con_alfa(a2, 0))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(halo))
+            p.drawEllipse(fr.center(), 90, 90)
+            if self.av is not None:
+                p.drawPixmap(fr, self.av, QRectF(self.av.rect()))
+            else:
+                gp = QLinearGradient(fr.topLeft(), fr.bottomRight())
+                gp.setColorAt(0, a2)
+                gp.setColorAt(1, a1)
+                p.setBrush(QBrush(gp))
+                p.drawEllipse(fr)
+                p.setFont(fnt(px=50))
+                p.setPen(QColor(255, 255, 255, 235))
+                p.drawText(fr, int(Qt.AlignmentFlag.AlignCenter), "🎙")
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(a2, 4))
+            p.drawEllipse(fr.adjusted(-2, -2, 2, 2))
+
+            hs = self.d["heroinas"]
+            x = fr.right() + 22
+            # botón «Datos» (arriba a la derecha) y, a su izquierda, la corona de «más versátil»
+            br = self._boton_datos()
+            p.setPen(QPen(a1 if self._hover_edit else borde, 1.6 if self._hover_edit else 1.2))
+            p.setBrush(mezclar(card, a1, 0.22 if self._hover_edit else 0.08))
+            p.drawRoundedRect(br, 15, 15)
+            p.setFont(fnt(px=13, bold=True))
+            p.setPen(_legible(a1))
+            p.drawText(br, int(Qt.AlignmentFlag.AlignCenter), "✎ Datos")
+            limite = br.left() - 12
+            if self.d.get("corona"):
+                lab = "MÁS VERSÁTIL"
+                fp = fnt(px=12, bold=True, esp=1.2)
+                pw = QFontMetrics(fp).horizontalAdvance(lab) + 26
+                pr = QRectF(br.left() - 12 - pw, 24, pw, 26)
+                p.setPen(QPen(QColor(ORO), 1.3))
+                p.setBrush(QColor(255, 213, 74, 60))
+                p.drawRoundedRect(pr, 13, 13)
+                p.setFont(fp)
+                p.setPen(_legible(QColor("#d99a00")))
+                p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), lab)
+                limite = pr.left() - 12
+            texto_el(p, x, 20, max(60.0, limite - x), 40, self.d["nombre"],
+                     fnt(Tema.tam + 8, bold=True), txt)
+
+            if not filas_cab:
+                texto_el(p, x, 68, r.right() - x - 20, 24,
+                         "Sin datos aún · pulsa «✎ Datos» para añadir cumpleaños, VNDB y redes",
+                         fnt(max(8.5, Tema.tam - 1)), mu)
+            fc = fnt(max(8.5, Tema.tam - 1), bold=True)
+            for etiqueta, y0, chips in filas_cab:
+                texto_el(p, x0, y0, 70, 24, etiqueta, fnt(px=11, bold=True, esp=1.4), mu)
+                for rect, texto, enlace, tipo in chips:
+                    hov = bool(enlace) and enlace == self._hover_red
+                    color = a1 if enlace else (rosa if etiqueta == "CUMPLE" else a2)
+                    p.setPen(QPen(con_alfa(color, 230 if hov else 150), 1.2))
+                    p.setBrush(mezclar(card, color, 0.30 if hov else 0.14))
+                    p.drawRoundedRect(rect, 12, 12)
+                    if tipo:                                  # icono de marca + @usuario
+                        dibujar_icono_red(p, QRectF(rect.x() + 3, rect.y() + 2, 20, 20), tipo)
+                        texto_el(p, rect.x() + 30, rect.y(), rect.width() - 38, rect.height(),
+                                 texto, fc, txt)
+                    else:
+                        texto_el(p, rect.x() + 11, rect.y(), rect.width() - 22, rect.height(),
+                                 texto, fc, txt)
+
+            p.setPen(QPen(con_alfa(borde, 200), 1))
+            p.drawLine(QPointF(20, cab - 14), QPointF(r.right() - 20, cab - 14))
+            for i, h in enumerate(hs):
+                cr = self._chip(i)
+                eroge = bool(h.get("eroge"))
+                cam = QPainterPath()
+                cam.addRoundedRect(cr, 16, 16)
+                hover = i == self._hover
+                if eroge:                                           # recuadro rosado + «H»
+                    gr = QLinearGradient(cr.topLeft(), cr.topRight())
+                    gr.setColorAt(0, mezclar(card, rosa, 0.34 if hover else 0.24))
+                    gr.setColorAt(1, mezclar(card, rosa, 0.14 if hover else 0.08))
+                    p.fillPath(cam, QBrush(gr))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(rosa, 2.6 if hover else 1.9))
+                else:
+                    p.fillPath(cam, QBrush(mezclar(card, a1, 0.18 if hover else 0.07)))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(a1 if hover else borde, 2 if hover else 1.2))
+                p.drawPath(cam)
+                ar = 27.0
+                pm = self.avs[i] if i < len(self.avs) else None
+                ac = QPointF(cr.left() + 12 + ar, cr.center().y())
+                if pm is not None:
+                    p.drawPixmap(QRectF(ac.x() - ar, ac.y() - ar, ar * 2, ar * 2), pm,
+                                 QRectF(pm.rect()))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(rosa if eroge else a1, 2.5))
+                p.drawEllipse(ac, ar, ar)
+                tx = ac.x() + ar + 14
+                tw = cr.right() - tx - (56 if eroge else 14)
+                texto_el(p, tx, cr.center().y() - 25, tw, 26, h["nombre"],
+                         fnt(Tema.tam + 1, bold=True), txt)
+                texto_el(p, tx, cr.center().y() + 2, tw, 22, "📖 " + h["juego"],
+                         fnt(max(8.5, Tema.tam - 1)), mu)
+                if eroge:
+                    bc = QPointF(cr.right() - 28, cr.center().y())
+                    halo_h = QRadialGradient(bc, 26)
+                    halo_h.setColorAt(0, con_alfa(rosa, 120))
+                    halo_h.setColorAt(1, con_alfa(rosa, 0))
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QBrush(halo_h))
+                    p.drawEllipse(bc, 26, 26)
+                    gb = QLinearGradient(bc.x(), bc.y() - 16, bc.x(), bc.y() + 16)
+                    gb.setColorAt(0, QColor("#ff9cc9"))
+                    gb.setColorAt(1, QColor("#ff3d8b"))
+                    p.setBrush(QBrush(gb))
+                    p.setPen(QPen(QColor(255, 255, 255, 235), 2))
+                    p.drawEllipse(bc, 16, 16)
+                    p.setFont(fnt(px=18, bold=True))
+                    p.setPen(QColor(255, 255, 255))
+                    p.drawText(QRectF(bc.x() - 16, bc.y() - 16, 32, 32),
+                               int(Qt.AlignmentFlag.AlignCenter), "H")
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class ContenedorFilas(QScrollArea):
@@ -6836,60 +6984,65 @@ class TarjetaCumple(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        oro = QColor(ORO)
-        g = self.g
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio + 2, Tema.radio + 2)
-        base = mezclar(card, oro, 0.26) if self.hoy else mezclar(
-            card, a1, 0.16 if self._hover else 0.06)
-        gr = QLinearGradient(r.topLeft(), r.topRight())
-        gr.setColorAt(0, base)
-        gr.setColorAt(1, mezclar(base, a2, 0.14))
-        p.fillPath(camino, QBrush(gr))
-        resalta = self.hoy or self._hover
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(oro if self.hoy else (a1 if self._hover else borde),
-                      2.4 if resalta else 1.2))
-        p.drawPath(camino)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            oro = QColor(ORO)
+            g = self.g
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio + 2, Tema.radio + 2)
+            base = mezclar(card, oro, 0.26) if self.hoy else mezclar(
+                card, a1, 0.16 if self._hover else 0.06)
+            gr = QLinearGradient(r.topLeft(), r.topRight())
+            gr.setColorAt(0, base)
+            gr.setColorAt(1, mezclar(base, a2, 0.14))
+            p.fillPath(camino, QBrush(gr))
+            resalta = self.hoy or self._hover
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(oro if self.hoy else (a1 if self._hover else borde),
+                          2.4 if resalta else 1.2))
+            p.drawPath(camino)
 
-        cy, ar = r.center().y(), 48.0
-        ax = r.left() + 18
-        if self.pm is not None and not self.pm.isNull():
-            p.drawPixmap(QRectF(ax, cy - ar, ar * 2, ar * 2), self.pm, QRectF(self.pm.rect()))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(oro if self.hoy else a1, 3))
-        p.drawEllipse(QPointF(ax + ar, cy), ar, ar)
-        dibujar_medalla(p, QPointF(ax + 9, cy - ar + 9), 14, g["rank"], False)
+            cy, ar = r.center().y(), 48.0
+            ax = r.left() + 18
+            pm = CACHE_GRANDE.obtener_diferido(g["foto"], 192, self)
+            if not pm.isNull():
+                dibujar_cover(p, QRectF(ax, cy - ar, ar * 2, ar * 2), pm, ar, parse_enc(g["enc"]))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(oro if self.hoy else a1, 3))
+            p.drawEllipse(QPointF(ax + ar, cy), ar, ar)
+            dibujar_medalla(p, QPointF(ax + 9, cy - ar + 9), 14, g["rank"], False)
 
-        x = ax + ar * 2 + 18
-        fp = fnt(px=13, bold=True)
-        pw = QFontMetrics(fp).horizontalAdvance(self.pill) + 26
-        pr = QRectF(r.right() - 16 - pw, r.top() + 14, pw, 28)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(con_alfa(oro if self.hoy else a1, 90 if self.hoy else 56))
-        p.drawRoundedRect(pr, 14, 14)
-        p.setFont(fp)
-        p.setPen(_legible(QColor("#d99a00") if self.hoy else a1))
-        p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), self.pill)
+            x = ax + ar * 2 + 18
+            fp = fnt(px=13, bold=True)
+            pw = QFontMetrics(fp).horizontalAdvance(self.pill) + 26
+            pr = QRectF(r.right() - 16 - pw, r.top() + 14, pw, 28)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(con_alfa(oro if self.hoy else a1, 90 if self.hoy else 56))
+            p.drawRoundedRect(pr, 14, 14)
+            p.setFont(fp)
+            p.setPen(_legible(QColor("#d99a00") if self.hoy else a1))
+            p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), self.pill)
 
-        w = r.right() - x - 16
-        texto_el(p, x, r.top() + 12, w - pw - 10, 32, g["nombre"],
-                 fnt(Tema.tam + 5, bold=True), txt)
-        texto_el(p, x, r.top() + 46, w, 22, "📖 " + " · ".join(g["novelas"]),
-                 fnt(Tema.tam - 0.5), _legible(a1))
-        fecha = "🎂 " + g["cumple"] + (f"  ·  {g['zodiaco']}" if g["zodiaco"] else "")
-        texto_el(p, x, r.top() + 70, w, 24, fecha, fnt(Tema.tam + 1, bold=True), txt)
-        if self.extra:
-            texto_el(p, x, r.top() + 96, w, 20, self.extra,
-                     fnt(max(8.5, Tema.tam - 1.5)), mu)
-        p.end()
+            w = r.right() - x - 16
+            texto_el(p, x, r.top() + 12, w - pw - 10, 32, g["nombre"],
+                     fnt(Tema.tam + 5, bold=True), txt)
+            texto_el(p, x, r.top() + 46, w, 22, "📖 " + " · ".join(g["novelas"]),
+                     fnt(Tema.tam - 0.5), _legible(a1))
+            fecha = "🎂 " + g["cumple"] + (f"  ·  {g['zodiaco']}" if g["zodiaco"] else "")
+            texto_el(p, x, r.top() + 70, w, 24, fecha, fnt(Tema.tam + 1, bold=True), txt)
+            if self.extra:
+                texto_el(p, x, r.top() + 96, w, 20, self.extra,
+                         fnt(max(8.5, Tema.tam - 1.5)), mu)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class BarraChips(QWidget):
@@ -6906,27 +7059,31 @@ class BarraChips(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        txt = QColor(Tema.c("text"))
-        f = fnt(px=13, bold=True)
-        fm = QFontMetrics(f)
-        x = 2.0
-        for i, t in enumerate(self.chips):
-            w = fm.horizontalAdvance(t) + 28
-            if x + w > self.width():
-                break
-            col = a1 if i % 2 == 0 else a2
-            r = QRectF(x, 5, w, 30)
-            p.setPen(QPen(con_alfa(col, 150), 1.2))
-            p.setBrush(con_alfa(col, 44))
-            p.drawRoundedRect(r, 15, 15)
-            p.setFont(f)
-            p.setPen(txt)
-            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), t)
-            x += w + 8
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            txt = QColor(Tema.c("text"))
+            f = fnt(px=13, bold=True)
+            fm = QFontMetrics(f)
+            x = 2.0
+            for i, t in enumerate(self.chips):
+                w = fm.horizontalAdvance(t) + 28
+                if x + w > self.width():
+                    break
+                col = a1 if i % 2 == 0 else a2
+                r = QRectF(x, 5, w, 30)
+                p.setPen(QPen(con_alfa(col, 150), 1.2))
+                p.setBrush(con_alfa(col, 44))
+                p.drawRoundedRect(r, 15, 15)
+                p.setFont(f)
+                p.setPen(txt)
+                p.drawText(r, int(Qt.AlignmentFlag.AlignCenter), t)
+                x += w + 8
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class BannerCumple(QWidget):
@@ -7014,156 +7171,160 @@ class BannerCumple(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        oro = QColor(ORO)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio + 4, Tema.radio + 4)
-        d = self.actual()
-        if d is None:
-            p.fillPath(camino, QBrush(mezclar(card, a1, 0.10)))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(borde, 1.4))
-            p.drawPath(camino)
-            p.setFont(fnt(Tema.tam + 1))
-            p.setPen(mu)
-            p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
-                       "Aún no hay cumpleaños.\nAñádelos con «✎ Editar información» en la galería "
-                       "de cada heroína (día y mes).")
-            p.end()
-            return
-        hoy = d["dias"] == 0
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, mezclar(card, oro if hoy else a1, 0.30 if hoy else 0.22))
-        g.setColorAt(1, mezclar(card, a2, 0.14))
-        p.fillPath(camino, QBrush(g))
-        p.save()
-        p.setClipPath(camino)
-        p.setFont(fnt(px=190, bold=True))
-        p.setPen(con_alfa(oro if hoy else a1, 24))
-        p.drawText(QRectF(r.center().x() - 60, r.top() - 40, 300, r.height() + 80),
-                   int(Qt.AlignmentFlag.AlignCenter), "✦")
-        p.restore()
-        if hoy or self._celebrando:
-            self._confeti(p, r, 230 if self._celebrando else 120, self._celebrando)
-            dibujar_destello(p, r.left() + 20, r.top() + 26, 8, oro)
-            dibujar_destello(p, r.center().x() + 40, r.bottom() - 26, 6, a1)
-            dibujar_destello(p, r.right() - 28, r.top() + 30, 9, oro)
-
-        lado = 124.0
-        ring = lado / 2 + 9
-        c = QPointF(r.left() + 34 + ring, r.center().y())
-        if hoy:
-            halo = QRadialGradient(c, ring + 26)
-            halo.setColorAt(0, con_alfa(oro, 130))
-            halo.setColorAt(1, con_alfa(oro, 0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(halo))
-            p.drawEllipse(c, ring + 26, ring + 26)
-        else:                                  # anillo que se llena según se acerca su día
-            frac = max(0.0, min(1.0, 1 - d["dias"] / 365.0))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(con_alfa(borde, 220), 6))
-            p.drawEllipse(c, ring, ring)
-            lapiz = QPen(a1, 6)
-            lapiz.setCapStyle(Qt.PenCapStyle.RoundCap)
-            p.setPen(lapiz)
-            p.drawArc(QRectF(c.x() - ring, c.y() - ring, ring * 2, ring * 2),
-                      90 * 16, -int(frac * 360 * 16))
-        pm = d["pm"]
-        if pm is not None and not pm.isNull():
-            p.drawPixmap(QRectF(c.x() - lado / 2, c.y() - lado / 2, lado, lado), pm,
-                         QRectF(pm.rect()))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(oro if hoy else a1, 3.5))
-        p.drawEllipse(c, lado / 2 + 1, lado / 2 + 1)
-        if hoy:
-            p.setFont(fnt(px=40))
-            p.setPen(txt)
-            p.drawText(QRectF(c.x() - 28, c.y() - lado / 2 - 20, 56, 44),
-                       int(Qt.AlignmentFlag.AlignCenter), "👑")
-
-        x = c.x() + ring + 26
-        w = r.right() - x - 206
-        mas = f"   ·   {self.idx + 1} de {len(self.items)}" if len(self.items) > 1 else ""
-        texto_el(p, x, r.top() + 20, w, 18,
-                 ("🎉  ¡HOY ES SU CUMPLEAÑOS!" if hoy else "PRÓXIMO CUMPLEAÑOS") + mas,
-                 fnt(px=12, bold=True, esp=2.0), _legible(oro if hoy else a1))
-        texto_el(p, x, r.top() + 40, w, 40, d["nombre"], fnt(Tema.tam + 11, bold=True), txt)
-        fecha = "🎂 " + d["cumple"] + (f"  ·  {d['zodiaco']}" if d["zodiaco"] else "")
-        texto_el(p, x, r.top() + 84, w, 22, fecha, fnt(Tema.tam + 1, bold=True), _legible(a1))
-        chico = fnt(max(8.5, Tema.tam - 1))
-        texto_el(p, x, r.top() + 110, w, 20, d["frase"] if hoy else "📖 " + d["novelas"],
-                 chico, mu)
-        extra = []
-        if d.get("seiyuu"):
-            extra.append("🎙 " + d["seiyuu"])
-        if d.get("caps"):
-            extra.append(f"🖼 {d['caps']} capturas · ★ {d['favs']}")
-        if extra:
-            texto_el(p, x, r.top() + 133, w, 20, "   ·   ".join(extra), chico, mu)
-
-        xr = r.right() - 192
-        if not hoy:
-            n = d["dias"]
-            p.setFont(fnt(px=64 if n != 1 else 40, bold=True))
-            p.setPen(_legible(a1))
-            p.drawText(QRectF(xr, r.top() + 30, 170, 80), int(Qt.AlignmentFlag.AlignCenter),
-                       "mañana" if n == 1 else str(n))
-            if n != 1:
-                texto_el(p, xr, r.top() + 112, 170, 20, "días para su cumple",
-                         fnt(Tema.tam, bold=True), mu, Qt.AlignmentFlag.AlignHCenter)
-            if n <= 7:
-                pr = QRectF(xr + 25, r.top() + 140, 120, 24)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(con_alfa(a1, 60))
-                p.drawRoundedRect(pr, 12, 12)
-                p.setFont(fnt(px=12, bold=True))
-                p.setPen(_legible(a1))
-                p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), "¡esta semana!")
-        else:                                  # su regalo: una de sus capturas favoritas
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            oro = QColor(ORO)
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio + 4, Tema.radio + 4)
+            d = self.actual()
+            if d is None:
+                p.fillPath(camino, QBrush(mezclar(card, a1, 0.10)))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(borde, 1.4))
+                p.drawPath(camino)
+                p.setFont(fnt(Tema.tam + 1))
+                p.setPen(mu)
+                p.drawText(r, int(Qt.AlignmentFlag.AlignCenter),
+                           "Aún no hay cumpleaños.\nAñádelos con «✎ Editar información» en la galería "
+                           "de cada heroína (día y mes).")
+                p.end()
+                return
+            hoy = d["dias"] == 0
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, mezclar(card, oro if hoy else a1, 0.30 if hoy else 0.22))
+            g.setColorAt(1, mezclar(card, a2, 0.14))
+            p.fillPath(camino, QBrush(g))
             p.save()
-            p.translate(xr + 85, r.top() + 88)
-            p.rotate(-4)
-            rl = QRectF(-72, -54, 144, 108)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(0, 0, 0, 50))
-            p.drawRoundedRect(rl.translated(3, 5), 14, 14)
-            reg = d.get("regalo")
-            if reg is not None and not reg.isNull():
-                dibujar_cover(p, rl, reg, 14)
-            else:
-                gg = QLinearGradient(rl.topLeft(), rl.bottomRight())
-                gg.setColorAt(0, oro)
-                gg.setColorAt(1, a1)
-                p.setBrush(QBrush(gg))
-                p.drawRoundedRect(rl, 14, 14)
-                p.setFont(fnt(px=52))
-                p.setPen(txt)
-                p.drawText(rl, int(Qt.AlignmentFlag.AlignCenter), "🎁")
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(con_alfa(a1, 150))
-            p.drawRect(QRectF(-7, rl.top(), 14, rl.height()))
-            p.drawRect(QRectF(rl.left(), -7, rl.width(), 14))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(oro, 3))
-            p.drawRoundedRect(rl, 14, 14)
-            p.setFont(fnt(px=30))
-            p.setPen(txt)
-            p.drawText(QRectF(-20, rl.top() - 22, 40, 36), int(Qt.AlignmentFlag.AlignCenter), "🎀")
+            p.setClipPath(camino)
+            p.setFont(fnt(px=190, bold=True))
+            p.setPen(con_alfa(oro if hoy else a1, 24))
+            p.drawText(QRectF(r.center().x() - 60, r.top() - 40, 300, r.height() + 80),
+                       int(Qt.AlignmentFlag.AlignCenter), "✦")
             p.restore()
-            texto_el(p, xr, r.top() + 150, 170, 20, "🎁 Su regalo de hoy",
-                     fnt(px=12, bold=True), _legible(a1), Qt.AlignmentFlag.AlignHCenter)
+            if hoy or self._celebrando:
+                self._confeti(p, r, 230 if self._celebrando else 120, self._celebrando)
+                dibujar_destello(p, r.left() + 20, r.top() + 26, 8, oro)
+                dibujar_destello(p, r.center().x() + 40, r.bottom() - 26, 6, a1)
+                dibujar_destello(p, r.right() - 28, r.top() + 30, 9, oro)
 
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(oro if hoy else mezclar(borde, a1, 0.5), 1.8 if hoy else 1.4))
-        p.drawPath(camino)
-        p.end()
+            lado = 124.0
+            ring = lado / 2 + 9
+            c = QPointF(r.left() + 34 + ring, r.center().y())
+            if hoy:
+                halo = QRadialGradient(c, ring + 26)
+                halo.setColorAt(0, con_alfa(oro, 130))
+                halo.setColorAt(1, con_alfa(oro, 0))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(halo))
+                p.drawEllipse(c, ring + 26, ring + 26)
+            else:                                  # anillo que se llena según se acerca su día
+                frac = max(0.0, min(1.0, 1 - d["dias"] / 365.0))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(con_alfa(borde, 220), 6))
+                p.drawEllipse(c, ring, ring)
+                lapiz = QPen(a1, 6)
+                lapiz.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(lapiz)
+                p.drawArc(QRectF(c.x() - ring, c.y() - ring, ring * 2, ring * 2),
+                          90 * 16, -int(frac * 360 * 16))
+            pm = CACHE_GRANDE.obtener_diferido(d.get("foto"), 256, self)
+            if pm is not None and not pm.isNull():
+                dibujar_cover(p, QRectF(c.x() - lado / 2, c.y() - lado / 2, lado, lado),
+                               pm, lado / 2, d.get("enc"))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(oro if hoy else a1, 3.5))
+            p.drawEllipse(c, lado / 2 + 1, lado / 2 + 1)
+            if hoy:
+                p.setFont(fnt(px=40))
+                p.setPen(txt)
+                p.drawText(QRectF(c.x() - 28, c.y() - lado / 2 - 20, 56, 44),
+                           int(Qt.AlignmentFlag.AlignCenter), "👑")
+
+            x = c.x() + ring + 26
+            w = r.right() - x - 206
+            mas = f"   ·   {self.idx + 1} de {len(self.items)}" if len(self.items) > 1 else ""
+            texto_el(p, x, r.top() + 20, w, 18,
+                     ("🎉  ¡HOY ES SU CUMPLEAÑOS!" if hoy else "PRÓXIMO CUMPLEAÑOS") + mas,
+                     fnt(px=12, bold=True, esp=2.0), _legible(oro if hoy else a1))
+            texto_el(p, x, r.top() + 40, w, 40, d["nombre"], fnt(Tema.tam + 11, bold=True), txt)
+            fecha = "🎂 " + d["cumple"] + (f"  ·  {d['zodiaco']}" if d["zodiaco"] else "")
+            texto_el(p, x, r.top() + 84, w, 22, fecha, fnt(Tema.tam + 1, bold=True), _legible(a1))
+            chico = fnt(max(8.5, Tema.tam - 1))
+            texto_el(p, x, r.top() + 110, w, 20, d["frase"] if hoy else "📖 " + d["novelas"],
+                     chico, mu)
+            extra = []
+            if d.get("seiyuu"):
+                extra.append("🎙 " + d["seiyuu"])
+            if d.get("caps"):
+                extra.append(f"🖼 {d['caps']} capturas · ★ {d['favs']}")
+            if extra:
+                texto_el(p, x, r.top() + 133, w, 20, "   ·   ".join(extra), chico, mu)
+
+            xr = r.right() - 192
+            if not hoy:
+                n = d["dias"]
+                p.setFont(fnt(px=64 if n != 1 else 40, bold=True))
+                p.setPen(_legible(a1))
+                p.drawText(QRectF(xr, r.top() + 30, 170, 80), int(Qt.AlignmentFlag.AlignCenter),
+                           "mañana" if n == 1 else str(n))
+                if n != 1:
+                    texto_el(p, xr, r.top() + 112, 170, 20, "días para su cumple",
+                             fnt(Tema.tam, bold=True), mu, Qt.AlignmentFlag.AlignHCenter)
+                if n <= 7:
+                    pr = QRectF(xr + 25, r.top() + 140, 120, 24)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(con_alfa(a1, 60))
+                    p.drawRoundedRect(pr, 12, 12)
+                    p.setFont(fnt(px=12, bold=True))
+                    p.setPen(_legible(a1))
+                    p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), "¡esta semana!")
+            else:                                  # su regalo: una de sus capturas favoritas
+                p.save()
+                p.translate(xr + 85, r.top() + 88)
+                p.rotate(-4)
+                rl = QRectF(-72, -54, 144, 108)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(0, 0, 0, 50))
+                p.drawRoundedRect(rl.translated(3, 5), 14, 14)
+                reg = d.get("regalo")
+                if reg is not None and not reg.isNull():
+                    dibujar_cover(p, rl, reg, 14)
+                else:
+                    gg = QLinearGradient(rl.topLeft(), rl.bottomRight())
+                    gg.setColorAt(0, oro)
+                    gg.setColorAt(1, a1)
+                    p.setBrush(QBrush(gg))
+                    p.drawRoundedRect(rl, 14, 14)
+                    p.setFont(fnt(px=52))
+                    p.setPen(txt)
+                    p.drawText(rl, int(Qt.AlignmentFlag.AlignCenter), "🎁")
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(con_alfa(a1, 150))
+                p.drawRect(QRectF(-7, rl.top(), 14, rl.height()))
+                p.drawRect(QRectF(rl.left(), -7, rl.width(), 14))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(oro, 3))
+                p.drawRoundedRect(rl, 14, 14)
+                p.setFont(fnt(px=30))
+                p.setPen(txt)
+                p.drawText(QRectF(-20, rl.top() - 22, 40, 36), int(Qt.AlignmentFlag.AlignCenter), "🎀")
+                p.restore()
+                texto_el(p, xr, r.top() + 150, 170, 20, "🎁 Su regalo de hoy",
+                         fnt(px=12, bold=True), _legible(a1), Qt.AlignmentFlag.AlignHCenter)
+
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(oro if hoy else mezclar(borde, a1, 0.5), 1.8 if hoy else 1.4))
+            p.drawPath(camino)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class BarraProgreso(QWidget):
@@ -7180,17 +7341,21 @@ class BarraProgreso(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect())
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(Tema.c("border")))
-        p.drawRoundedRect(r, 3, 3)
-        if self.valor > 0:
-            g = QLinearGradient(r.topLeft(), r.topRight())
-            g.setColorAt(0, QColor(Tema.a1()))
-            g.setColorAt(1, QColor(Tema.a2()))
-            p.setBrush(QBrush(g))
-            p.drawRoundedRect(QRectF(r.left(), r.top(), r.width() * self.valor, r.height()), 3, 3)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = QRectF(self.rect())
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(Tema.c("border")))
+            p.drawRoundedRect(r, 3, 3)
+            if self.valor > 0:
+                g = QLinearGradient(r.topLeft(), r.topRight())
+                g.setColorAt(0, QColor(Tema.a1()))
+                g.setColorAt(1, QColor(Tema.a2()))
+                p.setBrush(QBrush(g))
+                p.drawRoundedRect(QRectF(r.left(), r.top(), r.width() * self.valor, r.height()), 3, 3)
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class PopFavorito(QWidget):
@@ -7226,34 +7391,38 @@ class PopFavorito(QWidget):
     def paintEvent(self, e):
         t = self.t
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        c = QPointF(self.width() / 2, self.height() / 2)
-        alfa = 1.0 if t < 0.55 else max(0.0, 1 - (t - 0.55) / 0.45)
-        salto = 1 - (1 - min(1.0, t * 2.2)) ** 3
-        esc = 0.35 + 0.85 * salto
-        col = QColor(Tema.a1()) if self.marcado else QColor(190, 190, 205)
-        if self.marcado:
-            for i in range(10):                      # chispas que salen disparadas
-                ang = i * 2 * pi / 10
-                d = 50 + 110 * salto
-                q = QColor(Tema.a1() if i % 2 else Tema.a2())
-                q.setAlphaF(alfa * 0.9)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(q)
-                rad = 7 * (1 - t) + 2
-                p.drawEllipse(QPointF(c.x() + cos(ang) * d, c.y() + sin(ang) * d), rad, rad)
-        halo = QColor(col)
-        halo.setAlphaF(alfa * 0.25)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(halo)
-        p.drawEllipse(c, 80 * esc, 80 * esc)
-        f = QFont(Tema.fuente)
-        f.setPixelSize(max(10, int(120 * esc)))
-        p.setFont(f)
-        col.setAlphaF(alfa)
-        p.setPen(col)
-        p.drawText(QRectF(c.x() - 120, c.y() - 120, 240, 240),
-                   int(Qt.AlignmentFlag.AlignCenter), "★" if self.marcado else "☆")
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            c = QPointF(self.width() / 2, self.height() / 2)
+            alfa = 1.0 if t < 0.55 else max(0.0, 1 - (t - 0.55) / 0.45)
+            salto = 1 - (1 - min(1.0, t * 2.2)) ** 3
+            esc = 0.35 + 0.85 * salto
+            col = QColor(Tema.a1()) if self.marcado else QColor(190, 190, 205)
+            if self.marcado:
+                for i in range(10):                      # chispas que salen disparadas
+                    ang = i * 2 * pi / 10
+                    d = 50 + 110 * salto
+                    q = QColor(Tema.a1() if i % 2 else Tema.a2())
+                    q.setAlphaF(alfa * 0.9)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(q)
+                    rad = 7 * (1 - t) + 2
+                    p.drawEllipse(QPointF(c.x() + cos(ang) * d, c.y() + sin(ang) * d), rad, rad)
+            halo = QColor(col)
+            halo.setAlphaF(alfa * 0.25)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(c, 80 * esc, 80 * esc)
+            f = QFont(Tema.fuente)
+            f.setPixelSize(max(10, int(120 * esc)))
+            p.setFont(f)
+            col.setAlphaF(alfa)
+            p.setPen(col)
+            p.drawText(QRectF(c.x() - 120, c.y() - 120, 240, 240),
+                       int(Qt.AlignmentFlag.AlignCenter), "★" if self.marcado else "☆")
+        finally:
+            if p.isActive():
+                p.end()
 
 
 try:                                  # opcional: lee la duración al instante (pip install mutagen)
@@ -7433,21 +7602,25 @@ class CabeceraPistas(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        f = QFont(p.font())
-        f.setPointSizeF(max(8, Tema.tam - 1.5))
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor(Tema.c("muted")))
-        c = columnas_pista(self.width())
-        nombres = dict(num="#", titulo="TÍTULO", fmt="FORMATO", dur="DURACIÓN",
-                       peso="PESO", kbps="BITRATE")
-        for clave, (x, w) in c.items():
-            alin = (Qt.AlignmentFlag.AlignLeft if clave in ("num", "titulo")
-                    else Qt.AlignmentFlag.AlignCenter) | Qt.AlignmentFlag.AlignVCenter
-            p.drawText(QRectF(x, 0, w, self.height()), int(alin), nombres[clave])
-        p.setPen(QPen(QColor(Tema.c("border")), 1))
-        p.drawLine(8, self.height() - 1, self.width() - 8, self.height() - 1)
+        try:
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            f = QFont(p.font())
+            f.setPointSizeF(max(8, Tema.tam - 1.5))
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor(Tema.c("muted")))
+            c = columnas_pista(self.width())
+            nombres = dict(num="#", titulo="TÍTULO", fmt="FORMATO", dur="DURACIÓN",
+                           peso="PESO", kbps="BITRATE")
+            for clave, (x, w) in c.items():
+                alin = (Qt.AlignmentFlag.AlignLeft if clave in ("num", "titulo")
+                        else Qt.AlignmentFlag.AlignCenter) | Qt.AlignmentFlag.AlignVCenter
+                p.drawText(QRectF(x, 0, w, self.height()), int(alin), nombres[clave])
+            p.setPen(QPen(QColor(Tema.c("border")), 1))
+            p.drawLine(8, self.height() - 1, self.width() - 8, self.height() - 1)
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class DelegadoPista(QStyledItemDelegate):
@@ -7989,39 +8162,43 @@ class BotonFechas(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        h = self._h
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        rad = r.height() / 2
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, mezclar(card, a1, 0.10 + 0.14 * h))
-        g.setColorAt(1, mezclar(card, a2, 0.06 + 0.12 * h))
-        p.setBrush(QBrush(g))
-        estilo = Qt.PenStyle.SolidLine if (self.ini or self.sin_f) else Qt.PenStyle.DashLine
-        p.setPen(QPen(mezclar(borde, a1, 0.35 + 0.65 * h), 1.4, estilo))
-        p.drawRoundedRect(r, rad, rad)
-        texto, chip = self._partes()
-        ancho_chip = 0.0
-        if chip:
-            fb = fnt(Tema.tam - 1, bold=True)
-            ancho_chip = QFontMetrics(fb).horizontalAdvance(chip) + 22
-            c = QRectF(r.right() - ancho_chip - 5, r.top() + 5, ancho_chip, r.height() - 10)
-            gc = QLinearGradient(c.topLeft(), c.topRight())
-            gc.setColorAt(0, a1)
-            gc.setColorAt(1, a2)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(gc))
-            p.drawRoundedRect(c, c.height() / 2, c.height() / 2)
-            p.setFont(fb)
-            p.setPen(QColor(TEXTO_SOBRE_ACENTO))
-            p.drawText(c, int(Qt.AlignmentFlag.AlignCenter), chip)
-        texto_el(p, r.left() + 16, r.top(), r.width() - 24 - (ancho_chip + 8 if chip else 0),
-                 r.height(), texto, fnt(Tema.tam - 0.5),
-                 QColor(Tema.c("text") if self.ini else Tema.c("muted")))
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            h = self._h
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            rad = r.height() / 2
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, mezclar(card, a1, 0.10 + 0.14 * h))
+            g.setColorAt(1, mezclar(card, a2, 0.06 + 0.12 * h))
+            p.setBrush(QBrush(g))
+            estilo = Qt.PenStyle.SolidLine if (self.ini or self.sin_f) else Qt.PenStyle.DashLine
+            p.setPen(QPen(mezclar(borde, a1, 0.35 + 0.65 * h), 1.4, estilo))
+            p.drawRoundedRect(r, rad, rad)
+            texto, chip = self._partes()
+            ancho_chip = 0.0
+            if chip:
+                fb = fnt(Tema.tam - 1, bold=True)
+                ancho_chip = QFontMetrics(fb).horizontalAdvance(chip) + 22
+                c = QRectF(r.right() - ancho_chip - 5, r.top() + 5, ancho_chip, r.height() - 10)
+                gc = QLinearGradient(c.topLeft(), c.topRight())
+                gc.setColorAt(0, a1)
+                gc.setColorAt(1, a2)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(gc))
+                p.drawRoundedRect(c, c.height() / 2, c.height() / 2)
+                p.setFont(fb)
+                p.setPen(QColor(TEXTO_SOBRE_ACENTO))
+                p.drawText(c, int(Qt.AlignmentFlag.AlignCenter), chip)
+            texto_el(p, r.left() + 16, r.top(), r.width() - 24 - (ancho_chip + 8 if chip else 0),
+                     r.height(), texto, fnt(Tema.tam - 0.5),
+                     QColor(Tema.c("text") if self.ini else Tema.c("muted")))
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 # ====================================================================
@@ -8337,33 +8514,37 @@ class EstrellasNota(QWidget):
 
     def paintEvent(self, ev):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        v = self._hover or self.valor
-        etq = ETIQUETAS_NOTA.get(int(ceil(v)), "") if v else "Sin calificar"
-        txt = f"{fmt_nota(v)} / 10  ·  {etq}" if v else etq
-        p.setFont(fnt(Tema.tam + 1, bold=True))
-        p.setPen(QColor(Tema.c("text")))
-        p.drawText(QRectF(0, 6, self.width(), 26), int(Qt.AlignmentFlag.AlignCenter), txt)
-        for i in range(10):
-            cx, cy = 12 + i * 32 + 16, 62
-            cam = QPainterPath()
-            cam.addPolygon(_estrella(cx, cy, 15))
-            p.setPen(QPen(QColor(Tema.c("border")), 1.4))
-            p.setBrush(con_alfa(a1, 24))
-            p.drawPath(cam)
-            frac = max(0.0, min(1.0, v - i))
-            if frac > 0:
-                p.save()
-                p.setClipRect(QRectF(cx - 16, cy - 16, 32 * frac, 32))
-                g = QLinearGradient(cx - 16, cy - 16, cx + 16, cy + 16)
-                g.setColorAt(0, a1)
-                g.setColorAt(1, a2)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(g))
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            v = self._hover or self.valor
+            etq = ETIQUETAS_NOTA.get(int(ceil(v)), "") if v else "Sin calificar"
+            txt = f"{fmt_nota(v)} / 10  ·  {etq}" if v else etq
+            p.setFont(fnt(Tema.tam + 1, bold=True))
+            p.setPen(QColor(Tema.c("text")))
+            p.drawText(QRectF(0, 6, self.width(), 26), int(Qt.AlignmentFlag.AlignCenter), txt)
+            for i in range(10):
+                cx, cy = 12 + i * 32 + 16, 62
+                cam = QPainterPath()
+                cam.addPolygon(_estrella(cx, cy, 15))
+                p.setPen(QPen(QColor(Tema.c("border")), 1.4))
+                p.setBrush(con_alfa(a1, 24))
                 p.drawPath(cam)
-                p.restore()
-        p.end()
+                frac = max(0.0, min(1.0, v - i))
+                if frac > 0:
+                    p.save()
+                    p.setClipRect(QRectF(cx - 16, cy - 16, 32 * frac, 32))
+                    g = QLinearGradient(cx - 16, cy - 16, cx + 16, cy + 16)
+                    g.setColorAt(0, a1)
+                    g.setColorAt(1, a2)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QBrush(g))
+                    p.drawPath(cam)
+                    p.restore()
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class TarjetaVolumen(QFrame):
@@ -10211,51 +10392,55 @@ class CabeceraDuelista(QWidget):
         if not self.it:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        camino = QPainterPath()
-        camino.addRoundedRect(r, Tema.radio + 2, Tema.radio + 2)
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, mezclar(card, a1, 0.16))
-        g.setColorAt(1, mezclar(card, a2, 0.05))
-        p.fillPath(camino, QBrush(g))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(mezclar(borde, a1, 0.6), 1.6))
-        p.drawPath(camino)
-        ar = 38.0
-        c = QPointF(r.left() + 16 + ar, r.center().y())
-        if self.av is not None and not self.av.isNull():
-            p.drawPixmap(QRectF(c.x() - ar, c.y() - ar, ar * 2, ar * 2), self.av,
-                         QRectF(self.av.rect()))
-        p.setPen(QPen(a1, 3))
-        p.drawEllipse(c, ar, ar)
-        x = c.x() + ar + 14
-        w = r.right() - 12 - x
-        texto_el(p, x, r.top() + 10, w, 28, self.it["nombre"], fnt(Tema.tam + 4, bold=True), txt)
-        texto_el(p, x, r.top() + 39, w, 18, self.it.get("sub2") or "",
-                 fnt(max(8.0, Tema.tam - 1.5)), mu)
-        fc = fnt(px=11, bold=True)
-        fm = QFontMetrics(fc)
-        xx, y = x, r.top() + 64
-        for texto, color in self.chips:
-            col = QColor(color)
-            a = fm.horizontalAdvance(texto) + 20
-            if xx + a > r.right() - 10:
-                break
-            pr = QRectF(xx, y, a, 24)
-            p.setPen(QPen(con_alfa(col, 200), 1.3))
-            p.setBrush(con_alfa(col, 52))
-            p.drawRoundedRect(pr, 12, 12)
-            p.setFont(fc)
-            p.setPen(col if col.lightness() > 110 else txt)
-            p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), texto)
-            xx += a + 6
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            camino = QPainterPath()
+            camino.addRoundedRect(r, Tema.radio + 2, Tema.radio + 2)
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, mezclar(card, a1, 0.16))
+            g.setColorAt(1, mezclar(card, a2, 0.05))
+            p.fillPath(camino, QBrush(g))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(mezclar(borde, a1, 0.6), 1.6))
+            p.drawPath(camino)
+            ar = 38.0
+            c = QPointF(r.left() + 16 + ar, r.center().y())
+            if self.av is not None and not self.av.isNull():
+                p.drawPixmap(QRectF(c.x() - ar, c.y() - ar, ar * 2, ar * 2), self.av,
+                             QRectF(self.av.rect()))
+            p.setPen(QPen(a1, 3))
+            p.drawEllipse(c, ar, ar)
+            x = c.x() + ar + 14
+            w = r.right() - 12 - x
+            texto_el(p, x, r.top() + 10, w, 28, self.it["nombre"], fnt(Tema.tam + 4, bold=True), txt)
+            texto_el(p, x, r.top() + 39, w, 18, self.it.get("sub2") or "",
+                     fnt(max(8.0, Tema.tam - 1.5)), mu)
+            fc = fnt(px=11, bold=True)
+            fm = QFontMetrics(fc)
+            xx, y = x, r.top() + 64
+            for texto, color in self.chips:
+                col = QColor(color)
+                a = fm.horizontalAdvance(texto) + 20
+                if xx + a > r.right() - 10:
+                    break
+                pr = QRectF(xx, y, a, 24)
+                p.setPen(QPen(con_alfa(col, 200), 1.3))
+                p.setBrush(con_alfa(col, 52))
+                p.drawRoundedRect(pr, 12, 12)
+                p.setFont(fc)
+                p.setPen(col if col.lightness() > 110 else txt)
+                p.drawText(pr, int(Qt.AlignmentFlag.AlignCenter), texto)
+                xx += a + 6
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class Marcador(QWidget):
@@ -10273,21 +10458,25 @@ class Marcador(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1 = QColor(Tema.a1())
-        mu, txt = QColor(Tema.c("muted")), QColor(Tema.c("text"))
-        W = self.width()
-        texto_el(p, 0, 6, W, 26, "VS", fnt(px=22, bold=True, esp=2), a1, Qt.AlignmentFlag.AlignHCenter)
-        fb = fnt(px=30, bold=True)
-        for val, otro, x in ((self.l, self.r, 6), (self.r, self.l, W - 50)):
-            texto_el(p, x, 36, 44, 38, str(val), fb,
-                     a1 if val > otro else txt, Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, W / 2 - 8, 36, 16, 38, ":", fb, mu, Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, 0, 80, W, 18, getattr(self, "etiqueta", "CRITERIOS"),
-                 fnt(px=10, bold=True, esp=1.6), mu,
-                 Qt.AlignmentFlag.AlignHCenter)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1 = QColor(Tema.a1())
+            mu, txt = QColor(Tema.c("muted")), QColor(Tema.c("text"))
+            W = self.width()
+            texto_el(p, 0, 6, W, 26, "VS", fnt(px=22, bold=True, esp=2), a1, Qt.AlignmentFlag.AlignHCenter)
+            fb = fnt(px=30, bold=True)
+            for val, otro, x in ((self.l, self.r, 6), (self.r, self.l, W - 50)):
+                texto_el(p, x, 36, 44, 38, str(val), fb,
+                         a1 if val > otro else txt, Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, W / 2 - 8, 36, 16, 38, ":", fb, mu, Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, 0, 80, W, 18, getattr(self, "etiqueta", "CRITERIOS"),
+                     fnt(px=10, bold=True, esp=1.6), mu,
+                     Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class FilaGalerias(QWidget):
@@ -10361,46 +10550,50 @@ class FilaGalerias(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        self._zonas = []
-        W, H = self.width(), self.height()
-        lw = (W - self.CENTRO - 16) / 2
-        self._lado(p, QRectF(0, 0, lw, H), self.L)
-        self._lado(p, QRectF(W - lw, 0, lw, H), self.R)
-        cen = QRectF(lw + 8, 0, self.CENTRO, H).adjusted(4, 8, -4, -8)
-        card, txt, mu = QColor(Tema.c("card")), QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        col = QColor(self.color)
-        camino = QPainterPath()
-        camino.addRoundedRect(cen, 16, 16)
-        p.fillPath(camino, QBrush(mezclar(card, col, 0.16)))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(con_alfa(col, 170), 1.4))
-        p.drawPath(camino)
-        texto_el(p, cen.left() + 6, cen.top() + 8, cen.width() - 12, 22,
-                 f"{self.icono}  {self.nombre}", fnt(Tema.tam, bold=True), txt,
-                 Qt.AlignmentFlag.AlignHCenter)
-        nl, nr = self.L["n"], self.R["n"]
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            self._zonas = []
+            W, H = self.width(), self.height()
+            lw = (W - self.CENTRO - 16) / 2
+            self._lado(p, QRectF(0, 0, lw, H), self.L)
+            self._lado(p, QRectF(W - lw, 0, lw, H), self.R)
+            cen = QRectF(lw + 8, 0, self.CENTRO, H).adjusted(4, 8, -4, -8)
+            card, txt, mu = QColor(Tema.c("card")), QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            col = QColor(self.color)
+            camino = QPainterPath()
+            camino.addRoundedRect(cen, 16, 16)
+            p.fillPath(camino, QBrush(mezclar(card, col, 0.16)))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(con_alfa(col, 170), 1.4))
+            p.drawPath(camino)
+            texto_el(p, cen.left() + 6, cen.top() + 8, cen.width() - 12, 22,
+                     f"{self.icono}  {self.nombre}", fnt(Tema.tam, bold=True), txt,
+                     Qt.AlignmentFlag.AlignHCenter)
+            nl, nr = self.L["n"], self.R["n"]
 
-        def color_n(n, otro):
-            return (QColor(ROJO_PELIGRO) if n == 0 else
-                    QColor(VERDE_VENTAJA) if n > otro else txt)
-        fb = fnt(px=26, bold=True)
-        mitad = (cen.width() - 36) / 2
-        texto_el(p, cen.left() + 6, cen.top() + 36, mitad, 34, str(nl), fb,
-                 color_n(nl, nr), Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, cen.center().x() - 12, cen.top() + 36, 24, 34, "vs", fnt(px=12, bold=True),
-                 mu, Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, cen.right() - 6 - mitad, cen.top() + 36, mitad, 34, str(nr), fb,
-                 color_n(nr, nl), Qt.AlignmentFlag.AlignHCenter)
-        if nl == nr:
-            veredicto, vc = "igualadas", mu
-        else:
-            veredicto, vc = ("◀  más CGs" if nl > nr else "más CGs  ▶"), QColor(VERDE_VENTAJA)
-        texto_el(p, cen.left() + 6, cen.bottom() - 28, cen.width() - 12, 20, veredicto,
-                 fnt(px=11, bold=True), vc, Qt.AlignmentFlag.AlignHCenter)
-        p.end()
+            def color_n(n, otro):
+                return (QColor(ROJO_PELIGRO) if n == 0 else
+                        QColor(VERDE_VENTAJA) if n > otro else txt)
+            fb = fnt(px=26, bold=True)
+            mitad = (cen.width() - 36) / 2
+            texto_el(p, cen.left() + 6, cen.top() + 36, mitad, 34, str(nl), fb,
+                     color_n(nl, nr), Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, cen.center().x() - 12, cen.top() + 36, 24, 34, "vs", fnt(px=12, bold=True),
+                     mu, Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, cen.right() - 6 - mitad, cen.top() + 36, mitad, 34, str(nr), fb,
+                     color_n(nr, nl), Qt.AlignmentFlag.AlignHCenter)
+            if nl == nr:
+                veredicto, vc = "igualadas", mu
+            else:
+                veredicto, vc = ("◀  más CGs" if nl > nr else "más CGs  ▶"), QColor(VERDE_VENTAJA)
+            texto_el(p, cen.left() + 6, cen.bottom() - 28, cen.width() - 12, 20, veredicto,
+                     fnt(px=11, bold=True), vc, Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class PanelCriterios(QWidget):
@@ -10462,44 +10655,48 @@ class PanelCriterios(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        texto_el(p, 4, 0, self.width() - 8, 22,
-                 "CRITERIOS  ·  toca el lado de la heroína que gana en cada uno",
-                 fnt(px=11, bold=True, esp=1.2), mu)
-        for i, (clave, icono, nombre) in enumerate(CRITERIOS_DUELO):
-            r = self._celda(i)
-            voto = self.votos[clave]
-            camino = QPainterPath()
-            camino.addRoundedRect(r, 12, 12)
-            p.fillPath(camino, QBrush(mezclar(card, a1, 0.05)))
-            p.save()
-            p.setClipPath(camino)
-            for lado in (-1, 1):
-                mitad = QRectF(r.left() if lado < 0 else r.center().x(), r.top(),
-                               r.width() / 2, r.height())
-                if voto == lado:
-                    g = QLinearGradient(mitad.topLeft(), mitad.bottomRight())
-                    g.setColorAt(0, a1)
-                    g.setColorAt(1, a2)
-                    p.fillRect(mitad, QBrush(g))
-                elif self._hover == (i, lado):
-                    p.fillRect(mitad, con_alfa(a1, 46))
-            p.restore()
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(a1 if voto else borde, 1.6 if voto else 1.2))
-            p.drawPath(camino)
-            for lado, flecha in ((-1, "◀"), (1, "▶")):
-                x = r.left() + 12 if lado < 0 else r.right() - 30
-                texto_el(p, x, r.top(), 18, r.height(), flecha, fnt(px=13, bold=True),
-                         QColor(TEXTO_SOBRE_ACENTO) if voto == lado else mu,
-                         Qt.AlignmentFlag.AlignHCenter)
-            texto_el(p, r.left() + 38, r.top(), r.width() - 76, r.height(), f"{icono}  {nombre}",
-                     fnt(Tema.tam, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            texto_el(p, 4, 0, self.width() - 8, 22,
+                     "CRITERIOS  ·  toca el lado de la heroína que gana en cada uno",
+                     fnt(px=11, bold=True, esp=1.2), mu)
+            for i, (clave, icono, nombre) in enumerate(CRITERIOS_DUELO):
+                r = self._celda(i)
+                voto = self.votos[clave]
+                camino = QPainterPath()
+                camino.addRoundedRect(r, 12, 12)
+                p.fillPath(camino, QBrush(mezclar(card, a1, 0.05)))
+                p.save()
+                p.setClipPath(camino)
+                for lado in (-1, 1):
+                    mitad = QRectF(r.left() if lado < 0 else r.center().x(), r.top(),
+                                   r.width() / 2, r.height())
+                    if voto == lado:
+                        g = QLinearGradient(mitad.topLeft(), mitad.bottomRight())
+                        g.setColorAt(0, a1)
+                        g.setColorAt(1, a2)
+                        p.fillRect(mitad, QBrush(g))
+                    elif self._hover == (i, lado):
+                        p.fillRect(mitad, con_alfa(a1, 46))
+                p.restore()
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(a1 if voto else borde, 1.6 if voto else 1.2))
+                p.drawPath(camino)
+                for lado, flecha in ((-1, "◀"), (1, "▶")):
+                    x = r.left() + 12 if lado < 0 else r.right() - 30
+                    texto_el(p, x, r.top(), 18, r.height(), flecha, fnt(px=13, bold=True),
+                             QColor(TEXTO_SOBRE_ACENTO) if voto == lado else mu,
+                             Qt.AlignmentFlag.AlignHCenter)
+                texto_el(p, r.left() + 38, r.top(), r.width() - 76, r.height(), f"{icono}  {nombre}",
+                         fnt(Tema.tam, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class BannerEtapas(QWidget):
@@ -10525,46 +10722,50 @@ class BannerEtapas(QWidget):
         if not n:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        gap = 8.0
-        w = (self.width() - gap * (n - 1)) / n
-        for i, (clave, icono, nombre, _q) in enumerate(self.etapas):
-            r = QRectF(i * (w + gap), 4, w, self.height() - 8)
-            voto = self.res.get(clave)
-            cam = QPainterPath()
-            cam.addRoundedRect(r, 12, 12)
-            if voto is None:
-                relleno = mezclar(card, a1, 0.14 if i == self.actual else 0.04)
-            elif voto == 0:
-                relleno = mezclar(card, QColor(Tema.c("muted")), 0.18)
-            else:
-                if self.colores:
-                    col_v = self.colores[(voto - 1) % len(self.colores)]
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            gap = 8.0
+            w = (self.width() - gap * (n - 1)) / n
+            for i, (clave, icono, nombre, _q) in enumerate(self.etapas):
+                r = QRectF(i * (w + gap), 4, w, self.height() - 8)
+                voto = self.res.get(clave)
+                cam = QPainterPath()
+                cam.addRoundedRect(r, 12, 12)
+                if voto is None:
+                    relleno = mezclar(card, a1, 0.14 if i == self.actual else 0.04)
+                elif voto == 0:
+                    relleno = mezclar(card, QColor(Tema.c("muted")), 0.18)
                 else:
-                    col_v = a1 if voto < 0 else a2
-                relleno = mezclar(card, col_v, 0.55)
-            p.fillPath(cam, QBrush(relleno))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            if i == self.actual:
-                p.setPen(QPen(con_alfa(a1, 90), 6))
+                    if self.colores:
+                        col_v = self.colores[(voto - 1) % len(self.colores)]
+                    else:
+                        col_v = a1 if voto < 0 else a2
+                    relleno = mezclar(card, col_v, 0.55)
+                p.fillPath(cam, QBrush(relleno))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                if i == self.actual:
+                    p.setPen(QPen(con_alfa(a1, 90), 6))
+                    p.drawPath(cam)
+                    p.setPen(QPen(a1, 2.2))
+                else:
+                    p.setPen(QPen(borde, 1.2))
                 p.drawPath(cam)
-                p.setPen(QPen(a1, 2.2))
-            else:
-                p.setPen(QPen(borde, 1.2))
-            p.drawPath(cam)
-            texto_el(p, r.left(), r.top() + 3, r.width(), 26, icono, fnt(px=18), txt,
-                     Qt.AlignmentFlag.AlignHCenter)
-            lado = ""
-            if voto and not self.colores:
-                lado = "◀ " if voto < 0 else " ▶"
-            texto_el(p, r.left() + 3, r.top() + 30, r.width() - 6, 16, lado[:2] + nombre + lado[2:],
-                     fnt(px=10, bold=(i == self.actual)), txt if (i == self.actual or voto) else mu,
-                     Qt.AlignmentFlag.AlignHCenter)
-        p.end()
+                texto_el(p, r.left(), r.top() + 3, r.width(), 26, icono, fnt(px=18), txt,
+                         Qt.AlignmentFlag.AlignHCenter)
+                lado = ""
+                if voto and not self.colores:
+                    lado = "◀ " if voto < 0 else " ▶"
+                texto_el(p, r.left() + 3, r.top() + 30, r.width() - 6, 16, lado[:2] + nombre + lado[2:],
+                         fnt(px=10, bold=(i == self.actual)), txt if (i == self.actual or voto) else mu,
+                         Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class RetratosVersus(QWidget):
@@ -10615,38 +10816,42 @@ class RetratosVersus(QWidget):
         if not self.L:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        W, H = self.width(), self.height()
-        rad = max(50.0, min(H * 0.34, W * 0.13, 130.0))
-        for lado, it, pm, cx in ((-1, self.L, self.pmL, W * 0.2), (1, self.R, self.pmR, W * 0.8)):
-            col = a1 if lado < 0 else a2
-            cy = H * 0.42
-            r = rad * (1.05 if self._hover == lado else 1.0)
-            if self._hover == lado:
-                for k in range(5, 0, -1):
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(con_alfa(col, 16))
-                    p.drawEllipse(QPointF(cx, cy), r + k * 7, r + k * 7)
-            if pm is not None and not pm.isNull():
-                p.drawPixmap(QRectF(cx - r, cy - r, 2 * r, 2 * r), pm, QRectF(pm.rect()))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(col, 5 if self._hover == lado else 3.5))
-            p.drawEllipse(QPointF(cx, cy), r, r)
-            texto_el(p, cx - W * 0.19, cy + r + 12, W * 0.38, 34, it["nombre"],
-                     fnt(Tema.tam + 7, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
-            texto_el(p, cx - W * 0.19, cy + r + 46, W * 0.38, 22, it.get("sub2") or "",
-                     fnt(max(8.0, Tema.tam - 1)), mu, Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, W * 0.4, H * 0.42 - 52, W * 0.2, 70, self.icono, fnt(px=58), txt,
-                 Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, W * 0.4, H * 0.42 + 18, W * 0.2, 28, self.nombre,
-                 fnt(Tema.tam + 3, bold=True), a1, Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, W * 0.4, H * 0.42 + 48, W * 0.2, 20, "toca a la que gana",
-                 fnt(max(8.0, Tema.tam - 2)), mu, Qt.AlignmentFlag.AlignHCenter)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            W, H = self.width(), self.height()
+            rad = max(50.0, min(H * 0.34, W * 0.13, 130.0))
+            for lado, it, pm, cx in ((-1, self.L, self.pmL, W * 0.2), (1, self.R, self.pmR, W * 0.8)):
+                col = a1 if lado < 0 else a2
+                cy = H * 0.42
+                r = rad * (1.05 if self._hover == lado else 1.0)
+                if self._hover == lado:
+                    for k in range(5, 0, -1):
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(con_alfa(col, 16))
+                        p.drawEllipse(QPointF(cx, cy), r + k * 7, r + k * 7)
+                if pm is not None and not pm.isNull():
+                    p.drawPixmap(QRectF(cx - r, cy - r, 2 * r, 2 * r), pm, QRectF(pm.rect()))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(col, 5 if self._hover == lado else 3.5))
+                p.drawEllipse(QPointF(cx, cy), r, r)
+                texto_el(p, cx - W * 0.19, cy + r + 12, W * 0.38, 34, it["nombre"],
+                         fnt(Tema.tam + 7, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
+                texto_el(p, cx - W * 0.19, cy + r + 46, W * 0.38, 22, it.get("sub2") or "",
+                         fnt(max(8.0, Tema.tam - 1)), mu, Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, W * 0.4, H * 0.42 - 52, W * 0.2, 70, self.icono, fnt(px=58), txt,
+                     Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, W * 0.4, H * 0.42 + 18, W * 0.2, 28, self.nombre,
+                     fnt(Tema.tam + 3, bold=True), a1, Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, W * 0.4, H * 0.42 + 48, W * 0.2, 20, "toca a la que gana",
+                     fnt(max(8.0, Tema.tam - 2)), mu, Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 def _estrella_v(p, cx, cy, r, color):
@@ -10729,126 +10934,130 @@ class PantallaVictoria(QWidget):
         if self.g is None:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        ahora = time.monotonic()
-        t, dt = ahora - self.t0, min(0.1, ahora - self._tprev)
-        self._tprev = ahora
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        W, H = self.width(), self.height()
-        fondo = QColor(14, 9, 26)
-        p.fillRect(self.rect(), fondo)
-        cx, cy = W / 2, H * 0.36
-        ent = min(1.0, t / 0.7)
-        glow = QRadialGradient(QPointF(cx, cy), max(W, H) * 0.75)
-        glow.setColorAt(0, mezclar(fondo, a1, 0.55 * ent))
-        glow.setColorAt(1, fondo)
-        p.fillRect(self.rect(), QBrush(glow))
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            ahora = time.monotonic()
+            t, dt = ahora - self.t0, min(0.1, ahora - self._tprev)
+            self._tprev = ahora
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            W, H = self.width(), self.height()
+            fondo = QColor(14, 9, 26)
+            p.fillRect(self.rect(), fondo)
+            cx, cy = W / 2, H * 0.36
+            ent = min(1.0, t / 0.7)
+            glow = QRadialGradient(QPointF(cx, cy), max(W, H) * 0.75)
+            glow.setColorAt(0, mezclar(fondo, a1, 0.55 * ent))
+            glow.setColorAt(1, fondo)
+            p.fillRect(self.rect(), QBrush(glow))
 
-        # rayos giratorios (efecto anime)
-        p.save()
-        p.translate(cx, cy)
-        p.rotate(t * 9)
-        R = max(W, H)
-        for k in range(18):
-            a0 = k * 20.0
-            cam = QPainterPath()
-            cam.moveTo(0, 0)
-            cam.lineTo(R * cos(a0 * pi / 180), R * sin(a0 * pi / 180))
-            cam.lineTo(R * cos((a0 + 10) * pi / 180), R * sin((a0 + 10) * pi / 180))
-            cam.closeSubpath()
-            p.fillPath(cam, con_alfa(self.ORO1 if k % 2 == 0 else a1, int(34 * ent)))
-        p.restore()
-
-        # retrato de la ganadora (entra con rebote)
-        def rebote(x):
-            c1 = 1.70158
-            return 1 + (c1 + 1) * (x - 1) ** 3 + c1 * (x - 1) ** 2
-        d = min(270.0, H * 0.36) * rebote(ent)
-        r = d / 2
-        for k in range(6, 0, -1):
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(con_alfa(self.ORO2, 14))
-            p.drawEllipse(QPointF(cx, cy), r + k * 9, r + k * 9)
-        if self.pm is not None and not self.pm.isNull() and r > 1:
-            p.drawPixmap(QRectF(cx - r, cy - r, d, d), self.pm, QRectF(self.pm.rect()))
-        ar = QLinearGradient(cx - r, cy - r, cx + r, cy + r)
-        ar.setColorAt(0, self.ORO1)
-        ar.setColorAt(1, self.ORO2)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QBrush(ar), 9))
-        p.drawEllipse(QPointF(cx, cy), r, r)
-        dibujar_trofeo(p, QPointF(cx, cy - r - 30 + sin(t * 3) * 4), 96 * ent, self.ORO1, self.ORO2)
-        for k in range(8):                                    # estrellitas que titilan
-            ang = k * pi / 4 + t * 0.5
-            rr = r + 44 + 10 * sin(t * 2 + k)
-            tw = max(0.0, sin(pi * ((t * 0.9 + k * 0.37) % 1.0)))
-            if tw > 0.03:
-                _estrella_v(p, cx + cos(ang) * rr, cy + sin(ang) * rr * 0.9, 12 * tw,
-                            QColor(255, 244, 190, int(240 * tw)))
-
-        # texto
-        a = max(0.0, min(1.0, (t - 0.45) / 0.45))
-        y0 = cy + r + 22 + (1 - a) * 30
-        p.setOpacity(a)
-        f = fnt(px=62, bold=True, esp=7)
-        texto = self.titulo or "¡VICTORIA!"
-        ancho = QFontMetrics(f).horizontalAdvance(texto)
-        ruta = QPainterPath()
-        ruta.addText(cx - ancho / 2, y0 + 58, f, texto)
-        gt = QLinearGradient(cx - ancho / 2, y0, cx + ancho / 2, y0 + 60)
-        gt.setColorAt(0, self.ORO1)
-        gt.setColorAt(0.5, QColor(255, 255, 255))
-        gt.setColorAt(1, self.ORO2)
-        p.setPen(QPen(QColor(60, 20, 10, 200), 4))
-        p.setBrush(QBrush(gt))
-        p.drawPath(ruta)
-        texto_el(p, 0, y0 + 68, W, 44, self.g["nombre"], fnt(px=36, bold=True),
-                 QColor(255, 255, 255), Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, 0, y0 + 112, W, 30,
-                 self.texto or f"gana el versus  {self.gana} – {self.pierde}  a {self.perd['nombre']}",
-                 fnt(px=19, bold=True), self.ORO1, Qt.AlignmentFlag.AlignHCenter)
-        # etapas: ✔ las que ganó ella · apagadas las de la rival
-        n = len(self.tally)
-        if n:
-            paso = 52.0
-            x0 = cx - paso * (n - 1) / 2
-            for i, (ico, quien) in enumerate(self.tally):
-                c = QPointF(x0 + i * paso, y0 + 176)
-                if quien == "g":
-                    gg = QLinearGradient(c.x() - 20, c.y() - 20, c.x() + 20, c.y() + 20)
-                    gg.setColorAt(0, self.ORO1)
-                    gg.setColorAt(1, self.ORO2)
-                    p.setPen(QPen(QColor(255, 255, 255, 200), 1.5))
-                    p.setBrush(QBrush(gg))
-                elif quien == "p":
-                    p.setPen(QPen(QColor(255, 255, 255, 50), 1.3))
-                    p.setBrush(QColor(255, 255, 255, 14))
-                else:
-                    p.setPen(QPen(QColor(255, 255, 255, 60), 1.3, Qt.PenStyle.DashLine))
-                    p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(c, 21, 21)
-                p.setOpacity(a * (1.0 if quien == "g" else 0.45))
-                texto_el(p, c.x() - 21, c.y() - 15, 42, 30, ico, fnt(px=18),
-                         QColor(40, 20, 10) if quien == "g" else QColor(255, 255, 255),
-                         Qt.AlignmentFlag.AlignHCenter)
-                p.setOpacity(a)
-        p.setOpacity(1.0)
-
-        # confeti
-        for c in self.conf:
-            c[0] += c[2] * 60 * dt
-            c[1] += c[3] * dt
-            c[4] += c[5] * dt
-            if c[1] > H + 20:
-                c[0], c[1] = random.uniform(0, W), random.uniform(-60, -10)
+            # rayos giratorios (efecto anime)
             p.save()
-            p.translate(c[0], c[1])
-            p.rotate(c[4])
-            p.fillRect(QRectF(-c[7] / 2, -c[7] / 3, c[7], c[7] * 0.66), c[6])
+            p.translate(cx, cy)
+            p.rotate(t * 9)
+            R = max(W, H)
+            for k in range(18):
+                a0 = k * 20.0
+                cam = QPainterPath()
+                cam.moveTo(0, 0)
+                cam.lineTo(R * cos(a0 * pi / 180), R * sin(a0 * pi / 180))
+                cam.lineTo(R * cos((a0 + 10) * pi / 180), R * sin((a0 + 10) * pi / 180))
+                cam.closeSubpath()
+                p.fillPath(cam, con_alfa(self.ORO1 if k % 2 == 0 else a1, int(34 * ent)))
             p.restore()
-        p.end()
+
+            # retrato de la ganadora (entra con rebote)
+            def rebote(x):
+                c1 = 1.70158
+                return 1 + (c1 + 1) * (x - 1) ** 3 + c1 * (x - 1) ** 2
+            d = min(270.0, H * 0.36) * rebote(ent)
+            r = d / 2
+            for k in range(6, 0, -1):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(con_alfa(self.ORO2, 14))
+                p.drawEllipse(QPointF(cx, cy), r + k * 9, r + k * 9)
+            if self.pm is not None and not self.pm.isNull() and r > 1:
+                p.drawPixmap(QRectF(cx - r, cy - r, d, d), self.pm, QRectF(self.pm.rect()))
+            ar = QLinearGradient(cx - r, cy - r, cx + r, cy + r)
+            ar.setColorAt(0, self.ORO1)
+            ar.setColorAt(1, self.ORO2)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QBrush(ar), 9))
+            p.drawEllipse(QPointF(cx, cy), r, r)
+            dibujar_trofeo(p, QPointF(cx, cy - r - 30 + sin(t * 3) * 4), 96 * ent, self.ORO1, self.ORO2)
+            for k in range(8):                                    # estrellitas que titilan
+                ang = k * pi / 4 + t * 0.5
+                rr = r + 44 + 10 * sin(t * 2 + k)
+                tw = max(0.0, sin(pi * ((t * 0.9 + k * 0.37) % 1.0)))
+                if tw > 0.03:
+                    _estrella_v(p, cx + cos(ang) * rr, cy + sin(ang) * rr * 0.9, 12 * tw,
+                                QColor(255, 244, 190, int(240 * tw)))
+
+            # texto
+            a = max(0.0, min(1.0, (t - 0.45) / 0.45))
+            y0 = cy + r + 22 + (1 - a) * 30
+            p.setOpacity(a)
+            f = fnt(px=62, bold=True, esp=7)
+            texto = self.titulo or "¡VICTORIA!"
+            ancho = QFontMetrics(f).horizontalAdvance(texto)
+            ruta = QPainterPath()
+            ruta.addText(cx - ancho / 2, y0 + 58, f, texto)
+            gt = QLinearGradient(cx - ancho / 2, y0, cx + ancho / 2, y0 + 60)
+            gt.setColorAt(0, self.ORO1)
+            gt.setColorAt(0.5, QColor(255, 255, 255))
+            gt.setColorAt(1, self.ORO2)
+            p.setPen(QPen(QColor(60, 20, 10, 200), 4))
+            p.setBrush(QBrush(gt))
+            p.drawPath(ruta)
+            texto_el(p, 0, y0 + 68, W, 44, self.g["nombre"], fnt(px=36, bold=True),
+                     QColor(255, 255, 255), Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, 0, y0 + 112, W, 30,
+                     self.texto or f"gana el versus  {self.gana} – {self.pierde}  a {self.perd['nombre']}",
+                     fnt(px=19, bold=True), self.ORO1, Qt.AlignmentFlag.AlignHCenter)
+            # etapas: ✔ las que ganó ella · apagadas las de la rival
+            n = len(self.tally)
+            if n:
+                paso = 52.0
+                x0 = cx - paso * (n - 1) / 2
+                for i, (ico, quien) in enumerate(self.tally):
+                    c = QPointF(x0 + i * paso, y0 + 176)
+                    if quien == "g":
+                        gg = QLinearGradient(c.x() - 20, c.y() - 20, c.x() + 20, c.y() + 20)
+                        gg.setColorAt(0, self.ORO1)
+                        gg.setColorAt(1, self.ORO2)
+                        p.setPen(QPen(QColor(255, 255, 255, 200), 1.5))
+                        p.setBrush(QBrush(gg))
+                    elif quien == "p":
+                        p.setPen(QPen(QColor(255, 255, 255, 50), 1.3))
+                        p.setBrush(QColor(255, 255, 255, 14))
+                    else:
+                        p.setPen(QPen(QColor(255, 255, 255, 60), 1.3, Qt.PenStyle.DashLine))
+                        p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawEllipse(c, 21, 21)
+                    p.setOpacity(a * (1.0 if quien == "g" else 0.45))
+                    texto_el(p, c.x() - 21, c.y() - 15, 42, 30, ico, fnt(px=18),
+                             QColor(40, 20, 10) if quien == "g" else QColor(255, 255, 255),
+                             Qt.AlignmentFlag.AlignHCenter)
+                    p.setOpacity(a)
+            p.setOpacity(1.0)
+
+            # confeti
+            for c in self.conf:
+                c[0] += c[2] * 60 * dt
+                c[1] += c[3] * dt
+                c[4] += c[5] * dt
+                if c[1] > H + 20:
+                    c[0], c[1] = random.uniform(0, W), random.uniform(-60, -10)
+                p.save()
+                p.translate(c[0], c[1])
+                p.rotate(c[4])
+                p.fillRect(QRectF(-c[7] / 2, -c[7] / 3, c[7], c[7] * 0.66), c[6])
+                p.restore()
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 def _suave(t):
@@ -11317,33 +11526,37 @@ class FilaGaleriasN(FilaGalerias):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        self._zonas = []
-        n = len(self.lados)
-        if not n:
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            self._zonas = []
+            n = len(self.lados)
+            if not n:
+                p.end()
+                return
+            W, H = self.width(), self.height()
+            gap = 12.0
+            cw = (W - gap * (n - 1)) / n
+            txt = QColor(Tema.c("text"))
+            cantidades = [d["n"] for d in self.lados]
+            mayor = max(cantidades)
+            for i, d in enumerate(self.lados):
+                x = i * (cw + gap)
+                c = d["n"]
+                if c == 0:
+                    col = QColor(ROJO_PELIGRO)
+                elif c == mayor and cantidades.count(mayor) == 1:
+                    col = QColor(VERDE_VENTAJA)
+                else:
+                    col = txt
+                texto_el(p, x, 0, cw, 28, f"{self.icono}  {c}  ·  {self.nombre}",
+                         fnt(Tema.tam, bold=True), col, Qt.AlignmentFlag.AlignHCenter)
+                self._lado(p, QRectF(x, 30, cw, H - 30), d)
             p.end()
-            return
-        W, H = self.width(), self.height()
-        gap = 12.0
-        cw = (W - gap * (n - 1)) / n
-        txt = QColor(Tema.c("text"))
-        cantidades = [d["n"] for d in self.lados]
-        mayor = max(cantidades)
-        for i, d in enumerate(self.lados):
-            x = i * (cw + gap)
-            c = d["n"]
-            if c == 0:
-                col = QColor(ROJO_PELIGRO)
-            elif c == mayor and cantidades.count(mayor) == 1:
-                col = QColor(VERDE_VENTAJA)
-            else:
-                col = txt
-            texto_el(p, x, 0, cw, 28, f"{self.icono}  {c}  ·  {self.nombre}",
-                     fnt(Tema.tam, bold=True), col, Qt.AlignmentFlag.AlignHCenter)
-            self._lado(p, QRectF(x, 30, cw, H - 30), d)
-        p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class RetratosN(QWidget):
@@ -11394,38 +11607,42 @@ class RetratosN(QWidget):
         if not n:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        a1 = QColor(Tema.a1())
-        W, H = self.width(), self.height()
-        cw = W / n
-        texto_el(p, 0, 0, W, 40, f"{self.icono}  {self.nombre}", fnt(Tema.tam + 5, bold=True),
-                 a1, Qt.AlignmentFlag.AlignHCenter)
-        rad = max(46.0, min((H - 40) * 0.30, cw * 0.36, 118.0))
-        cy = 40 + (H - 40) * 0.40
-        for i, (it, pm) in enumerate(self.cands):
-            col = self.cols[i % len(self.cols)]
-            cx = cw * (i + 0.5)
-            r = rad * (1.05 if self._hover == i else 1.0)
-            if self._hover == i:
-                for k in range(5, 0, -1):
-                    p.setPen(Qt.PenStyle.NoPen)
-                    p.setBrush(con_alfa(col, 16))
-                    p.drawEllipse(QPointF(cx, cy), r + k * 7, r + k * 7)
-            if pm is not None and not pm.isNull():
-                p.drawPixmap(QRectF(cx - r, cy - r, 2 * r, 2 * r), pm, QRectF(pm.rect()))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(col, 5 if self._hover == i else 3.5))
-            p.drawEllipse(QPointF(cx, cy), r, r)
-            texto_el(p, cx - cw * 0.46, cy + r + 10, cw * 0.92, 32, it["nombre"],
-                     fnt(Tema.tam + 5, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
-            texto_el(p, cx - cw * 0.46, cy + r + 42, cw * 0.92, 20, it.get("sub2") or "",
-                     fnt(max(8.0, Tema.tam - 1)), mu, Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, 0, H - 24, W, 20, "toca a la que gana", fnt(max(8.0, Tema.tam - 2)), mu,
-                 Qt.AlignmentFlag.AlignHCenter)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            a1 = QColor(Tema.a1())
+            W, H = self.width(), self.height()
+            cw = W / n
+            texto_el(p, 0, 0, W, 40, f"{self.icono}  {self.nombre}", fnt(Tema.tam + 5, bold=True),
+                     a1, Qt.AlignmentFlag.AlignHCenter)
+            rad = max(46.0, min((H - 40) * 0.30, cw * 0.36, 118.0))
+            cy = 40 + (H - 40) * 0.40
+            for i, (it, pm) in enumerate(self.cands):
+                col = self.cols[i % len(self.cols)]
+                cx = cw * (i + 0.5)
+                r = rad * (1.05 if self._hover == i else 1.0)
+                if self._hover == i:
+                    for k in range(5, 0, -1):
+                        p.setPen(Qt.PenStyle.NoPen)
+                        p.setBrush(con_alfa(col, 16))
+                        p.drawEllipse(QPointF(cx, cy), r + k * 7, r + k * 7)
+                if pm is not None and not pm.isNull():
+                    p.drawPixmap(QRectF(cx - r, cy - r, 2 * r, 2 * r), pm, QRectF(pm.rect()))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(col, 5 if self._hover == i else 3.5))
+                p.drawEllipse(QPointF(cx, cy), r, r)
+                texto_el(p, cx - cw * 0.46, cy + r + 10, cw * 0.92, 32, it["nombre"],
+                         fnt(Tema.tam + 5, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
+                texto_el(p, cx - cw * 0.46, cy + r + 42, cw * 0.92, 20, it.get("sub2") or "",
+                         fnt(max(8.0, Tema.tam - 1)), mu, Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, 0, H - 24, W, 20, "toca a la que gana", fnt(max(8.0, Tema.tam - 2)), mu,
+                     Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class DialogoDuelo(QDialog):
@@ -12345,61 +12562,65 @@ class BracketWidget(QWidget):
         if not self.rondas:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        R = len(self.rondas)
-        # cabeceras de cada ronda
-        for r, ronda in enumerate(self.rondas):
-            x = self.MX + r * (self.CW + self.GAPX)
-            rc = QRectF(x, self.MY, self.CW, 46)
-            final = r == R - 1
-            cam = QPainterPath()
-            cam.addRoundedRect(rc, 14, 14)
-            g = QLinearGradient(rc.topLeft(), rc.bottomRight())
-            if final:
-                g.setColorAt(0, mezclar(card, ORO_T1, 0.45))
-                g.setColorAt(1, mezclar(card, ORO_T2, 0.30))
-            else:
-                g.setColorAt(0, mezclar(card, a1, 0.30))
-                g.setColorAt(1, mezclar(card, a2, 0.16))
-            p.fillPath(cam, QBrush(g))
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card, borde = QColor(Tema.c("card")), QColor(Tema.c("border"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            R = len(self.rondas)
+            # cabeceras de cada ronda
+            for r, ronda in enumerate(self.rondas):
+                x = self.MX + r * (self.CW + self.GAPX)
+                rc = QRectF(x, self.MY, self.CW, 46)
+                final = r == R - 1
+                cam = QPainterPath()
+                cam.addRoundedRect(rc, 14, 14)
+                g = QLinearGradient(rc.topLeft(), rc.bottomRight())
+                if final:
+                    g.setColorAt(0, mezclar(card, ORO_T1, 0.45))
+                    g.setColorAt(1, mezclar(card, ORO_T2, 0.30))
+                else:
+                    g.setColorAt(0, mezclar(card, a1, 0.30))
+                    g.setColorAt(1, mezclar(card, a2, 0.16))
+                p.fillPath(cam, QBrush(g))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(ORO_T2 if final else a1, 1.6))
+                p.drawPath(cam)
+                hechas = sum(1 for ll in ronda if ll["gan"])
+                texto_el(p, rc.left(), rc.top() + 3, rc.width(), 24,
+                         ("🏆  " if final else "") + nombre_ronda(r, self.rondas),
+                         fnt(px=15, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
+                texto_el(p, rc.left(), rc.top() + 26, rc.width(), 16,
+                         f"{hechas} de {len(ronda)} {'duelo' if len(ronda) == 1 else 'duelos'}",
+                         fnt(px=11), mu, Qt.AlignmentFlag.AlignHCenter)
+            # líneas que unen las llaves
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(ORO_T2 if final else a1, 1.6))
-            p.drawPath(cam)
-            hechas = sum(1 for ll in ronda if ll["gan"])
-            texto_el(p, rc.left(), rc.top() + 3, rc.width(), 24,
-                     ("🏆  " if final else "") + nombre_ronda(r, self.rondas),
-                     fnt(px=15, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
-            texto_el(p, rc.left(), rc.top() + 26, rc.width(), 16,
-                     f"{hechas} de {len(ronda)} {'duelo' if len(ronda) == 1 else 'duelos'}",
-                     fnt(px=11), mu, Qt.AlignmentFlag.AlignHCenter)
-        # líneas que unen las llaves
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        for r in range(1, R):
-            for k, ll in enumerate(self.rondas[r]):
-                dest = self._pos[r][k]
-                xm = dest.left() - self.GAPX / 2
-                for s in ll["src"]:
-                    src = self._pos[r - 1][s]
-                    hecho = bool(self.rondas[r - 1][s]["gan"])
-                    p.setPen(QPen(a1 if hecho else borde, 2.4 if hecho else 1.4,
-                                  Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                                  Qt.PenJoinStyle.RoundJoin))
-                    ruta = QPainterPath()
-                    ruta.moveTo(src.right(), src.center().y())
-                    ruta.lineTo(xm, src.center().y())
-                    ruta.lineTo(xm, dest.center().y())
-                    ruta.lineTo(dest.left(), dest.center().y())
-                    p.drawPath(ruta)
-        for r, ronda in enumerate(self.rondas):
-            for k in range(len(ronda)):
-                self._tarjeta(p, r, k, a1, a2, card, borde, txt, mu)
-        self._campeona(p, a1, a2, card, borde, txt, mu)
-        p.end()
+            for r in range(1, R):
+                for k, ll in enumerate(self.rondas[r]):
+                    dest = self._pos[r][k]
+                    xm = dest.left() - self.GAPX / 2
+                    for s in ll["src"]:
+                        src = self._pos[r - 1][s]
+                        hecho = bool(self.rondas[r - 1][s]["gan"])
+                        p.setPen(QPen(a1 if hecho else borde, 2.4 if hecho else 1.4,
+                                      Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                                      Qt.PenJoinStyle.RoundJoin))
+                        ruta = QPainterPath()
+                        ruta.moveTo(src.right(), src.center().y())
+                        ruta.lineTo(xm, src.center().y())
+                        ruta.lineTo(xm, dest.center().y())
+                        ruta.lineTo(dest.left(), dest.center().y())
+                        p.drawPath(ruta)
+            for r, ronda in enumerate(self.rondas):
+                for k in range(len(ronda)):
+                    self._tarjeta(p, r, k, a1, a2, card, borde, txt, mu)
+            self._campeona(p, a1, a2, card, borde, txt, mu)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class DialogoTorneo(QDialog):
@@ -12859,21 +13080,94 @@ class PodioTemporada(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        W, H = self.width(), self.height()
-        ped_w = max(130.0, min(250.0, W * 0.26))
-        mid = W / 2
-        centros = {1: mid, 2: mid - ped_w - 14, 3: mid + ped_w + 14}
-        sobre = QColor(TEXTO_SOBRE_ACENTO)
-        for rank in (2, 1, 3):
-            lista = self.pod.get(rank) or []
-            c1, c2, titulo = PODIO[rank]
-            ph = self.PED[rank]
-            cx = centros[rank]
-            ped = QRectF(cx - ped_w / 2, H - 8 - ph, ped_w, ph)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            W, H = self.width(), self.height()
+            ped_w = max(130.0, min(250.0, W * 0.26))
+            mid = W / 2
+            centros = {1: mid, 2: mid - ped_w - 14, 3: mid + ped_w + 14}
+            sobre = QColor(TEXTO_SOBRE_ACENTO)
+            for rank in (2, 1, 3):
+                lista = self.pod.get(rank) or []
+                c1, c2, titulo = PODIO[rank]
+                ph = self.PED[rank]
+                cx = centros[rank]
+                ped = QRectF(cx - ped_w / 2, H - 8 - ph, ped_w, ph)
+                cam = QPainterPath()
+                cam.addRoundedRect(ped, 14, 14)
+                g = QLinearGradient(ped.topLeft(), ped.bottomLeft())
+                g.setColorAt(0, QColor(c1))
+                g.setColorAt(1, QColor(c2))
+                p.fillPath(cam, QBrush(g))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(255, 255, 255, 130), 1.5))
+                p.drawPath(cam)
+                texto_el(p, ped.left(), ped.top() + 4, ped_w, ph * 0.58, str(rank),
+                         fnt(px=int(ph * 0.5), bold=True), con_alfa(sobre, 200),
+                         Qt.AlignmentFlag.AlignHCenter)
+                texto_el(p, ped.left(), ped.bottom() - 28, ped_w, 22, titulo,
+                         fnt(px=11, bold=True, esp=1.6), sobre, Qt.AlignmentFlag.AlignHCenter)
+                if not lista:
+                    continue
+                franja = 26.0
+                nombre_top = ped.top() - 4 - franja
+                n = len(lista)
+                if n == 1:
+                    rad = {1: 58.0, 2: 46.0, 3: 40.0}[rank]
+                    cy = nombre_top - 6 - rad
+                    if rank == 1:
+                        for k in range(6, 0, -1):
+                            p.setPen(Qt.PenStyle.NoPen)
+                            p.setBrush(con_alfa(ORO_T2, 14))
+                            p.drawEllipse(QPointF(cx, cy), rad + k * 8, rad + k * 8)
+                        dibujar_trofeo(p, QPointF(cx, cy - rad - 28), 56, ORO_T1, ORO_T2)
+                    self._avatar(p, lista[0], cx, cy, rad, c1, c2, 5 if rank == 1 else 4)
+                    texto_el(p, cx - ped_w / 2 - 24, nombre_top, ped_w + 48, franja,
+                             info_jug(self.jug, lista[0]).get("nombre") or "",
+                             fnt(Tema.tam + 1, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
+                else:                                    # puesto compartido (semifinalistas)
+                    slot = ped_w * 1.15 / n * (1.0 if n == 2 else 1.1)
+                    x0 = cx - slot * n / 2
+                    rad = min(34.0, slot * 0.4)
+                    cy = nombre_top - 6 - rad
+                    for i, hid in enumerate(lista):
+                        scx = x0 + slot * (i + 0.5)
+                        self._avatar(p, hid, scx, cy, rad, c1, c2, 3)
+                        texto_el(p, scx - slot / 2, nombre_top, slot, franja,
+                                 info_jug(self.jug, hid).get("nombre") or "",
+                                 fnt(px=11, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
+
+
+class PodioEquipo(PodioTemporada):
+    """Podio de una temporada 3 vs 3: solo el equipo campeón completo (sus 3 integrantes)."""
+    ALTO = 340
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            sobre = QColor(TEXTO_SOBRE_ACENTO)
+            W, H = self.width(), self.height()
+            tid = (self.pod.get(1) or [0])[0]
+            eq = info_jug(self.jug, tid)
+            miembros = eq.get("miembros") or []
+            if not tid or not miembros:
+                p.end()
+                return
+            c1, c2, _t = PODIO[1]
+            mid = W / 2
+            pw, ph = max(260.0, min(620.0, W * 0.7)), 68.0
+            ped = QRectF(mid - pw / 2, H - 8 - ph, pw, ph)
             cam = QPainterPath()
             cam.addRoundedRect(ped, 14, 14)
             g = QLinearGradient(ped.topLeft(), ped.bottomLeft())
@@ -12883,99 +13177,34 @@ class PodioTemporada(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor(255, 255, 255, 130), 1.5))
             p.drawPath(cam)
-            texto_el(p, ped.left(), ped.top() + 4, ped_w, ph * 0.58, str(rank),
-                     fnt(px=int(ph * 0.5), bold=True), con_alfa(sobre, 200),
-                     Qt.AlignmentFlag.AlignHCenter)
-            texto_el(p, ped.left(), ped.bottom() - 28, ped_w, 22, titulo,
-                     fnt(px=11, bold=True, esp=1.6), sobre, Qt.AlignmentFlag.AlignHCenter)
-            if not lista:
-                continue
+            texto_el(p, ped.left(), ped.top() + 8, pw, 28, eq.get("nombre") or "Equipo",
+                     fnt(Tema.tam + 3, bold=True), sobre, Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, ped.left(), ped.bottom() - 28, pw, 22, "EQUIPO CAMPEÓN",
+                     fnt(px=11, bold=True, esp=2.0), sobre, Qt.AlignmentFlag.AlignHCenter)
             franja = 26.0
             nombre_top = ped.top() - 4 - franja
-            n = len(lista)
-            if n == 1:
-                rad = {1: 58.0, 2: 46.0, 3: 40.0}[rank]
-                cy = nombre_top - 6 - rad
-                if rank == 1:
-                    for k in range(6, 0, -1):
-                        p.setPen(Qt.PenStyle.NoPen)
-                        p.setBrush(con_alfa(ORO_T2, 14))
-                        p.drawEllipse(QPointF(cx, cy), rad + k * 8, rad + k * 8)
-                    dibujar_trofeo(p, QPointF(cx, cy - rad - 28), 56, ORO_T1, ORO_T2)
-                self._avatar(p, lista[0], cx, cy, rad, c1, c2, 5 if rank == 1 else 4)
-                texto_el(p, cx - ped_w / 2 - 24, nombre_top, ped_w + 48, franja,
-                         info_jug(self.jug, lista[0]).get("nombre") or "",
+            n = len(miembros)
+            slot = min(pw / n, 210.0)
+            x0 = mid - slot * n / 2
+            rad = min(52.0, slot * 0.34)
+            cy = nombre_top - 6 - rad
+            for k in range(6, 0, -1):
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(con_alfa(ORO_T2, 12))
+                p.drawEllipse(QPointF(mid, cy), slot * n / 2 * 0.9 + k * 6, rad + k * 7)
+            dibujar_trofeo(p, QPointF(mid, cy - rad - 34), 52, ORO_T1, ORO_T2)
+            for i, hid in enumerate(miembros):
+                scx = x0 + slot * (i + 0.5)
+                self._avatar(p, hid, scx, cy, rad, c1, c2, 5)
+                nom = (info_jug(self.jug, hid).get("nombre") or "")
+                if hid == eq.get("cap"):
+                    nom = "👑 " + nom
+                texto_el(p, scx - slot / 2, nombre_top, slot, franja, nom,
                          fnt(Tema.tam + 1, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
-            else:                                    # puesto compartido (semifinalistas)
-                slot = ped_w * 1.15 / n * (1.0 if n == 2 else 1.1)
-                x0 = cx - slot * n / 2
-                rad = min(34.0, slot * 0.4)
-                cy = nombre_top - 6 - rad
-                for i, hid in enumerate(lista):
-                    scx = x0 + slot * (i + 0.5)
-                    self._avatar(p, hid, scx, cy, rad, c1, c2, 3)
-                    texto_el(p, scx - slot / 2, nombre_top, slot, franja,
-                             info_jug(self.jug, hid).get("nombre") or "",
-                             fnt(px=11, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
-        p.end()
-
-
-class PodioEquipo(PodioTemporada):
-    """Podio de una temporada 3 vs 3: solo el equipo campeón completo (sus 3 integrantes)."""
-    ALTO = 340
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        sobre = QColor(TEXTO_SOBRE_ACENTO)
-        W, H = self.width(), self.height()
-        tid = (self.pod.get(1) or [0])[0]
-        eq = info_jug(self.jug, tid)
-        miembros = eq.get("miembros") or []
-        if not tid or not miembros:
             p.end()
-            return
-        c1, c2, _t = PODIO[1]
-        mid = W / 2
-        pw, ph = max(260.0, min(620.0, W * 0.7)), 68.0
-        ped = QRectF(mid - pw / 2, H - 8 - ph, pw, ph)
-        cam = QPainterPath()
-        cam.addRoundedRect(ped, 14, 14)
-        g = QLinearGradient(ped.topLeft(), ped.bottomLeft())
-        g.setColorAt(0, QColor(c1))
-        g.setColorAt(1, QColor(c2))
-        p.fillPath(cam, QBrush(g))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 130), 1.5))
-        p.drawPath(cam)
-        texto_el(p, ped.left(), ped.top() + 8, pw, 28, eq.get("nombre") or "Equipo",
-                 fnt(Tema.tam + 3, bold=True), sobre, Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, ped.left(), ped.bottom() - 28, pw, 22, "EQUIPO CAMPEÓN",
-                 fnt(px=11, bold=True, esp=2.0), sobre, Qt.AlignmentFlag.AlignHCenter)
-        franja = 26.0
-        nombre_top = ped.top() - 4 - franja
-        n = len(miembros)
-        slot = min(pw / n, 210.0)
-        x0 = mid - slot * n / 2
-        rad = min(52.0, slot * 0.34)
-        cy = nombre_top - 6 - rad
-        for k in range(6, 0, -1):
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(con_alfa(ORO_T2, 12))
-            p.drawEllipse(QPointF(mid, cy), slot * n / 2 * 0.9 + k * 6, rad + k * 7)
-        dibujar_trofeo(p, QPointF(mid, cy - rad - 34), 52, ORO_T1, ORO_T2)
-        for i, hid in enumerate(miembros):
-            scx = x0 + slot * (i + 0.5)
-            self._avatar(p, hid, scx, cy, rad, c1, c2, 5)
-            nom = (info_jug(self.jug, hid).get("nombre") or "")
-            if hid == eq.get("cap"):
-                nom = "👑 " + nom
-            texto_el(p, scx - slot / 2, nombre_top, slot, franja, nom,
-                     fnt(Tema.tam + 1, bold=True), txt, Qt.AlignmentFlag.AlignHCenter)
-        p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class DialogoSuperDuelo(QDialog):
@@ -13742,16 +13971,20 @@ class FotoClasif(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        r = QRectF(self.rect()).adjusted(6, 6, -6, -6)
-        pm = (CACHE_GRANDE.obtener_diferido(self.ruta, 760, self)
-              if self.ruta and Path(self.ruta).exists() else None)
-        dibujar_cover(p, r, pm, 22, self.enc)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(ROSA_H), 3))
-        p.drawRoundedRect(r, 22, 22)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            r = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+            pm = (CACHE_GRANDE.obtener_diferido(self.ruta, 760, self)
+                  if self.ruta and Path(self.ruta).exists() else None)
+            dibujar_cover(p, r, pm, 22, self.enc)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(ROSA_H), 3))
+            p.drawRoundedRect(r, 22, 22)
+            p.end()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class DialogoClasificarH(QDialog):
@@ -14131,7 +14364,17 @@ class DialogoAjustes(QDialog):
             sl = QSlider(Qt.Orientation.Horizontal)
             sl.setRange(*rango)
             sl.setValue(valor)
-            sl.valueChanged.connect(lambda v: main.cambiar_ajuste(clave, v))
+            pausa = QTimer(sl)
+            pausa.setSingleShot(True)
+            pausa.setInterval(80)
+            pausa.timeout.connect(lambda: main.cambiar_ajuste(clave, sl.value()))
+            sl.valueChanged.connect(lambda _: pausa.start())
+            def confirmar(*_):
+                if pausa.isActive():
+                    pausa.stop()
+                    main.cambiar_ajuste(clave, sl.value())
+            sl.sliderReleased.connect(confirmar)
+            self.finished.connect(confirmar)
             return sl
 
         def combo(opciones, actual, clave):
@@ -14151,7 +14394,9 @@ class DialogoAjustes(QDialog):
         f = pagina("🎨 Colores")
         f.addRow("Modo:", combo(list(BASES), Tema.nombre, "tema"))
         self.c_acento = combo(list(ACENTOS) + ["Personalizado"], Tema.acento, "acento")
-        f.addRow("Paleta pastel:", self.c_acento)
+        f.addRow("Paleta de acento", self.c_acento)
+        f.addRow("Legibilidad", check("Ajustar contraste del texto",
+                                     Tema.contraste_legible, "contraste_legible"))
         fila = QHBoxLayout()
         b1 = BotonAnimado("Color principal")
         b2 = BotonAnimado("Color secundario")
@@ -14160,7 +14405,8 @@ class DialogoAjustes(QDialog):
         fila.addWidget(b1)
         fila.addWidget(b2)
         f.addRow("Colores propios:", fila)
-        f.addRow("Opacidad de paneles:", slider((30, 100), Tema.panel_op, "panel_op"))
+        f.addRow("Opacidad de paneles", slider((30, 100), Tema.panel_op, "panel_op"))
+        f.addRow("Brillo del fondo", slider((0, 100), Tema.fondo_vis, "fondo_vis"))
         f.addRow("Redondeo de esquinas:", slider((4, 30), Tema.radio, "radio"))
 
         # --- fuente
@@ -14531,179 +14777,183 @@ class _LienzoPerfil(QWidget):
         if not d:
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        W, M = self.width(), self.M
-        a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
-        card = QColor(Tema.c("card"))
-        txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
-        blanco = QColor(255, 255, 255)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            W, M = self.width(), self.M
+            a1, a2 = QColor(Tema.a1()), QColor(Tema.a2())
+            card = QColor(Tema.c("card"))
+            txt, mu = QColor(Tema.c("text")), QColor(Tema.c("muted"))
+            blanco = QColor(255, 255, 255)
 
-        # ---------- banner
-        r = QRectF(M, M, W - 2 * M, self.BH)
-        rad = Tema.radio + 8
-        cam = QPainterPath()
-        cam.addRoundedRect(r, rad, rad)
-        g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, mezclar(card, a1, 0.22))
-        g.setColorAt(1, mezclar(card, a2, 0.30))
-        p.fillPath(cam, QBrush(g))
-        p.save()
-        p.setClipPath(cam)
-        dibujar_destello(p, r.right() - 70, r.top() + 80, 130, con_alfa(a1, 28))
-        dibujar_destello(p, r.right() - 210, r.bottom() - 46, 46, con_alfa(a2, 40))
-        for fx, fy, rr, al in ((0.46, 0.12, 9, 170), (0.93, 0.50, 7, 150),
-                               (0.60, 0.88, 6, 140), (0.30, 0.93, 8, 120)):
-            dibujar_destello(p, r.left() + r.width() * fx, r.top() + r.height() * fy, rr,
-                             con_alfa(mezclar(a1, blanco, 0.5), al))
-        p.restore()
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(a1, 2))
-        p.drawPath(cam)
-
-        # retrato
-        pr = QRectF(r.left() + 24, r.top() + 20, 170, r.height() - 40)
-        for i in (8, 5, 2):
-            sh = QPainterPath()
-            sh.addRoundedRect(pr.adjusted(-i, -i + 4, i, i + 4), 20 + i, 20 + i)
-            p.fillPath(sh, QColor(0, 0, 0, 18))
-        pm = CACHE_GRANDE.obtener(d["foto"], 700) if d["foto"] else QPixmap()
-        dibujar_cover(p, pr, pm, 20, d["enc"])
-        gb = QLinearGradient(pr.topLeft(), pr.bottomRight())
-        gb.setColorAt(0, a1)
-        gb.setColorAt(1, a2)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QBrush(gb), 3))
-        p.drawRoundedRect(pr, 20, 20)
-
-        # etiqueta + nombre + datos
-        x0 = pr.right() + 28
-        wt = r.right() - x0 - 26
-        etiqueta = "☆  PERSONAJE SECUNDARIO"
-        f = fnt(px=11, bold=True, esp=1.4)
-        pill = QRectF(x0, r.top() + 26, min(QFontMetrics(f).horizontalAdvance(etiqueta) + 30, wt), 24)
-        gp = QLinearGradient(pill.topLeft(), pill.topRight())
-        gp.setColorAt(0, a1)
-        gp.setColorAt(1, a2)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(gp))
-        p.drawRoundedRect(pill, 12, 12)
-        texto_el(p, pill.left(), pill.top(), pill.width(), pill.height(), etiqueta, f,
-                 QColor(TEXTO_SOBRE_ACENTO), Qt.AlignmentFlag.AlignHCenter)
-        texto_el(p, x0, r.top() + 58, wt, 46, d["nombre"], fnt(Tema.tam + 14, bold=True), txt)
-        y = r.top() + 106
-        if d["apodos"]:
-            texto_el(p, x0, y, wt, 22, "también: " + ", ".join(d["apodos"]),
-                     fnt(Tema.tam - 0.5), mu)
-        texto_el(p, x0, y + 24, wt, 22, "✦  " + d["novela"], fnt(Tema.tam, bold=True), _legible(a1))
-
-        chips = []
-        if d["cumple"]:
-            chips.append(("🎂  " + d["cumple"], False))
-            if d["signo"]:
-                chips.append((d["signo"], False))
-            dc = d["dias_cumple"]
-            if dc is not None:
-                chips.append(("¡es hoy! 🎉" if dc == 0 else "falta 1 día" if dc == 1
-                              else f"faltan {dc} días", True))
-        if d["seiyuu"]:
-            chips.append(("🎙  " + d["seiyuu"], False))
-        if d["altura"]:
-            chips.append((f"📏  {d['altura']} cm", False))
-        fc = fnt(Tema.tam - 0.5, bold=True)
-        fmc = QFontMetrics(fc)
-        cx, cy = x0, r.top() + 164
-        for texto, acento in chips:
-            w = min(wt, fmc.horizontalAdvance(texto) + 28)
-            if cx + w > x0 + wt and cx > x0:
-                cx, cy = x0, cy + 38
-            chip = QRectF(cx, cy, w, 30)
-            if acento:
-                gc = QLinearGradient(chip.topLeft(), chip.topRight())
-                gc.setColorAt(0, a1)
-                gc.setColorAt(1, a2)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(gc))
-            else:
-                p.setPen(QPen(con_alfa(a1, 160), 1.2))
-                p.setBrush(con_alfa(a1, 44))
-            p.drawRoundedRect(chip, 15, 15)
-            texto_el(p, chip.left() + 14, chip.top(), chip.width() - 28, chip.height(), texto, fc,
-                     QColor(TEXTO_SOBRE_ACENTO) if acento else txt)
-            cx += w + 8
-
-        # ---------- reparto de su novela
-        y = r.bottom() + 16
-        cr = QRectF(M, y, W - 2 * M, self._alto_reparto(W))
-        n = len(d["reparto"])
-        self._seccion(p, cr, f"✧  Reparto de «{d['novela']}»",
-                      f"{n} {'personaje' if n == 1 else 'personajes'}")
-        cols = self._cols(W, self.CELDA)
-        simbolos = {"heroina": "♡", "sub": "✧", "secundaria": "☆"}
-        for i, c in enumerate(d["reparto"]):
-            col, fila = i % cols, i // cols
-            cx = cr.left() + 20 + col * (self.CELDA + self.G) + self.CELDA / 2
-            cy = cr.top() + 58 + fila * (self.CELDA_H + 8) + 34
-            actual = c["id"] == d["id"]
-            p.setPen(Qt.PenStyle.NoPen)
-            if actual:                                   # él/ella: aura y aro de color
-                for k, al in ((12, 26), (8, 40), (4, 60)):
-                    p.setBrush(con_alfa(a1, al))
-                    p.drawEllipse(QPointF(cx, cy), 34 + k, 34 + k)
-            pmv = avatar(c["foto"], 96, c["enc"])
-            p.drawPixmap(QRectF(cx - 34, cy - 34, 68, 68), pmv, QRectF(pmv.rect()))
+            # ---------- banner
+            r = QRectF(M, M, W - 2 * M, self.BH)
+            rad = Tema.radio + 8
+            cam = QPainterPath()
+            cam.addRoundedRect(r, rad, rad)
+            g = QLinearGradient(r.topLeft(), r.bottomRight())
+            g.setColorAt(0, mezclar(card, a1, 0.22))
+            g.setColorAt(1, mezclar(card, a2, 0.30))
+            p.fillPath(cam, QBrush(g))
+            p.save()
+            p.setClipPath(cam)
+            dibujar_destello(p, r.right() - 70, r.top() + 80, 130, con_alfa(a1, 28))
+            dibujar_destello(p, r.right() - 210, r.bottom() - 46, 46, con_alfa(a2, 40))
+            for fx, fy, rr, al in ((0.46, 0.12, 9, 170), (0.93, 0.50, 7, 150),
+                                   (0.60, 0.88, 6, 140), (0.30, 0.93, 8, 120)):
+                dibujar_destello(p, r.left() + r.width() * fx, r.top() + r.height() * fy, rr,
+                                 con_alfa(mezclar(a1, blanco, 0.5), al))
+            p.restore()
             p.setBrush(Qt.BrushStyle.NoBrush)
-            if actual:
-                ga = QLinearGradient(cx - 36, cy - 36, cx + 36, cy + 36)
-                ga.setColorAt(0, a1)
-                ga.setColorAt(1, a2)
-                p.setPen(QPen(QBrush(ga), 3.6))
-            else:
-                p.setPen(QPen(con_alfa(a1, 150), 1.6))
-            p.drawEllipse(QPointF(cx, cy), 35, 35)
-            gi = QLinearGradient(cx + 14, cy + 14, cx + 36, cy + 36)
-            gi.setColorAt(0, a1)
-            gi.setColorAt(1, a2)
-            p.setPen(QPen(card, 2))
-            p.setBrush(QBrush(gi))
-            p.drawEllipse(QPointF(cx + 25, cy + 25), 11, 11)
-            texto_el(p, cx + 14, cy + 14, 22, 22, simbolos.get(c["tipo"], "♡"),
-                     fnt(px=12, bold=True), QColor(TEXTO_SOBRE_ACENTO), Qt.AlignmentFlag.AlignHCenter)
-            texto_el(p, cx - 48, cy + 38, 96, 20, c["nombre"], fnt(px=12, bold=actual),
-                     txt if actual else mu, Qt.AlignmentFlag.AlignHCenter)
+            p.setPen(QPen(a1, 2))
+            p.drawPath(cam)
 
-        # ---------- otras novelas donde aparece
-        if d["otras"]:
-            y = cr.bottom() + 16
-            cr = QRectF(M, y, W - 2 * M, self._alto_otras(W))
-            n = len(d["otras"])
-            self._seccion(p, cr, "✦  También aparece en",
-                          f"{n} {'novela' if n == 1 else 'novelas'}")
-            cols = self._cols(W, self.PW)
-            for i, o in enumerate(d["otras"]):
+            # retrato
+            pr = QRectF(r.left() + 24, r.top() + 20, 170, r.height() - 40)
+            for i in (8, 5, 2):
+                sh = QPainterPath()
+                sh.addRoundedRect(pr.adjusted(-i, -i + 4, i, i + 4), 20 + i, 20 + i)
+                p.fillPath(sh, QColor(0, 0, 0, 18))
+            pm = CACHE_GRANDE.obtener(d["foto"], 700) if d["foto"] else QPixmap()
+            dibujar_cover(p, pr, pm, 20, d["enc"])
+            gb = QLinearGradient(pr.topLeft(), pr.bottomRight())
+            gb.setColorAt(0, a1)
+            gb.setColorAt(1, a2)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QBrush(gb), 3))
+            p.drawRoundedRect(pr, 20, 20)
+
+            # etiqueta + nombre + datos
+            x0 = pr.right() + 28
+            wt = r.right() - x0 - 26
+            etiqueta = "☆  PERSONAJE SECUNDARIO"
+            f = fnt(px=11, bold=True, esp=1.4)
+            pill = QRectF(x0, r.top() + 26, min(QFontMetrics(f).horizontalAdvance(etiqueta) + 30, wt), 24)
+            gp = QLinearGradient(pill.topLeft(), pill.topRight())
+            gp.setColorAt(0, a1)
+            gp.setColorAt(1, a2)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(gp))
+            p.drawRoundedRect(pill, 12, 12)
+            texto_el(p, pill.left(), pill.top(), pill.width(), pill.height(), etiqueta, f,
+                     QColor(TEXTO_SOBRE_ACENTO), Qt.AlignmentFlag.AlignHCenter)
+            texto_el(p, x0, r.top() + 58, wt, 46, d["nombre"], fnt(Tema.tam + 14, bold=True), txt)
+            y = r.top() + 106
+            if d["apodos"]:
+                texto_el(p, x0, y, wt, 22, "también: " + ", ".join(d["apodos"]),
+                         fnt(Tema.tam - 0.5), mu)
+            texto_el(p, x0, y + 24, wt, 22, "✦  " + d["novela"], fnt(Tema.tam, bold=True), _legible(a1))
+
+            chips = []
+            if d["cumple"]:
+                chips.append(("🎂  " + d["cumple"], False))
+                if d["signo"]:
+                    chips.append((d["signo"], False))
+                dc = d["dias_cumple"]
+                if dc is not None:
+                    chips.append(("¡es hoy! 🎉" if dc == 0 else "falta 1 día" if dc == 1
+                                  else f"faltan {dc} días", True))
+            if d["seiyuu"]:
+                chips.append(("🎙  " + d["seiyuu"], False))
+            if d["altura"]:
+                chips.append((f"📏  {d['altura']} cm", False))
+            fc = fnt(Tema.tam - 0.5, bold=True)
+            fmc = QFontMetrics(fc)
+            cx, cy = x0, r.top() + 164
+            for texto, acento in chips:
+                w = min(wt, fmc.horizontalAdvance(texto) + 28)
+                if cx + w > x0 + wt and cx > x0:
+                    cx, cy = x0, cy + 38
+                chip = QRectF(cx, cy, w, 30)
+                if acento:
+                    gc = QLinearGradient(chip.topLeft(), chip.topRight())
+                    gc.setColorAt(0, a1)
+                    gc.setColorAt(1, a2)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QBrush(gc))
+                else:
+                    p.setPen(QPen(con_alfa(a1, 160), 1.2))
+                    p.setBrush(con_alfa(a1, 44))
+                p.drawRoundedRect(chip, 15, 15)
+                texto_el(p, chip.left() + 14, chip.top(), chip.width() - 28, chip.height(), texto, fc,
+                         QColor(TEXTO_SOBRE_ACENTO) if acento else txt)
+                cx += w + 8
+
+            # ---------- reparto de su novela
+            y = r.bottom() + 16
+            cr = QRectF(M, y, W - 2 * M, self._alto_reparto(W))
+            n = len(d["reparto"])
+            self._seccion(p, cr, f"✧  Reparto de «{d['novela']}»",
+                          f"{n} {'personaje' if n == 1 else 'personajes'}")
+            cols = self._cols(W, self.CELDA)
+            simbolos = {"heroina": "♡", "sub": "✧", "secundaria": "☆"}
+            for i, c in enumerate(d["reparto"]):
                 col, fila = i % cols, i // cols
-                cx = cr.left() + 20 + col * (self.PW + self.G) + self.PW / 2
-                top = cr.top() + 58 + fila * (self.PH + 8)
-                portada = QRectF(cx - 42, top, 84, 112)
-                for k in (6, 3):
-                    sh = QPainterPath()
-                    sh.addRoundedRect(portada.adjusted(-k, -k + 3, k, k + 3), 12 + k, 12 + k)
-                    p.fillPath(sh, QColor(0, 0, 0, 20))
-                pmn = CACHE_GRANDE.obtener(o["portada"], 320) if o["portada"] else QPixmap()
-                dibujar_cover(p, portada, pmn, 12, o["enc"])
+                cx = cr.left() + 20 + col * (self.CELDA + self.G) + self.CELDA / 2
+                cy = cr.top() + 58 + fila * (self.CELDA_H + 8) + 34
+                actual = c["id"] == d["id"]
+                p.setPen(Qt.PenStyle.NoPen)
+                if actual:                                   # él/ella: aura y aro de color
+                    for k, al in ((12, 26), (8, 40), (4, 60)):
+                        p.setBrush(con_alfa(a1, al))
+                        p.drawEllipse(QPointF(cx, cy), 34 + k, 34 + k)
+                pmv = avatar(c["foto"], 96, c["enc"])
+                p.drawPixmap(QRectF(cx - 34, cy - 34, 68, 68), pmv, QRectF(pmv.rect()))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(con_alfa(a1, 170), 1.6))
-                p.drawRoundedRect(portada, 12, 12)
-                p.save()
-                zona = QRectF(cx - 54, top + 116, 108, 30)
-                p.setClipRect(zona)
-                p.setFont(fnt(px=11))
-                p.setPen(mu)
-                p.drawText(zona, int(Qt.AlignmentFlag.AlignHCenter.value
-                                     | Qt.AlignmentFlag.AlignTop.value
-                                     | Qt.TextFlag.TextWordWrap.value), o["nombre"])
-                p.restore()
+                if actual:
+                    ga = QLinearGradient(cx - 36, cy - 36, cx + 36, cy + 36)
+                    ga.setColorAt(0, a1)
+                    ga.setColorAt(1, a2)
+                    p.setPen(QPen(QBrush(ga), 3.6))
+                else:
+                    p.setPen(QPen(con_alfa(a1, 150), 1.6))
+                p.drawEllipse(QPointF(cx, cy), 35, 35)
+                gi = QLinearGradient(cx + 14, cy + 14, cx + 36, cy + 36)
+                gi.setColorAt(0, a1)
+                gi.setColorAt(1, a2)
+                p.setPen(QPen(card, 2))
+                p.setBrush(QBrush(gi))
+                p.drawEllipse(QPointF(cx + 25, cy + 25), 11, 11)
+                texto_el(p, cx + 14, cy + 14, 22, 22, simbolos.get(c["tipo"], "♡"),
+                         fnt(px=12, bold=True), QColor(TEXTO_SOBRE_ACENTO), Qt.AlignmentFlag.AlignHCenter)
+                texto_el(p, cx - 48, cy + 38, 96, 20, c["nombre"], fnt(px=12, bold=actual),
+                         txt if actual else mu, Qt.AlignmentFlag.AlignHCenter)
+
+            # ---------- otras novelas donde aparece
+            if d["otras"]:
+                y = cr.bottom() + 16
+                cr = QRectF(M, y, W - 2 * M, self._alto_otras(W))
+                n = len(d["otras"])
+                self._seccion(p, cr, "✦  También aparece en",
+                              f"{n} {'novela' if n == 1 else 'novelas'}")
+                cols = self._cols(W, self.PW)
+                for i, o in enumerate(d["otras"]):
+                    col, fila = i % cols, i // cols
+                    cx = cr.left() + 20 + col * (self.PW + self.G) + self.PW / 2
+                    top = cr.top() + 58 + fila * (self.PH + 8)
+                    portada = QRectF(cx - 42, top, 84, 112)
+                    for k in (6, 3):
+                        sh = QPainterPath()
+                        sh.addRoundedRect(portada.adjusted(-k, -k + 3, k, k + 3), 12 + k, 12 + k)
+                        p.fillPath(sh, QColor(0, 0, 0, 20))
+                    pmn = CACHE_GRANDE.obtener(o["portada"], 320) if o["portada"] else QPixmap()
+                    dibujar_cover(p, portada, pmn, 12, o["enc"])
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(con_alfa(a1, 170), 1.6))
+                    p.drawRoundedRect(portada, 12, 12)
+                    p.save()
+                    zona = QRectF(cx - 54, top + 116, 108, 30)
+                    p.setClipRect(zona)
+                    p.setFont(fnt(px=11))
+                    p.setPen(mu)
+                    p.drawText(zona, int(Qt.AlignmentFlag.AlignHCenter.value
+                                         | Qt.AlignmentFlag.AlignTop.value
+                                         | Qt.TextFlag.TextWordWrap.value), o["nombre"])
+                    p.restore()
+        finally:
+            if p.isActive():
+                p.end()
 
 
 class PerfilPersonaje(QScrollArea):
@@ -14731,14 +14981,18 @@ class AsaDivisorPaneles(QSplitterHandle):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        c = QColor(Tema.a1())
-        c.setAlpha(190 if self.underMouse() else 80)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(c)
-        cx, cy = self.width() / 2, self.height() / 2
-        for dx in (-10, 0, 10):
-            p.drawEllipse(QPointF(cx + dx, cy), 2.2, 2.2)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            c = QColor(Tema.a1())
+            c.setAlpha(190 if self.underMouse() else 80)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(c)
+            cx, cy = self.width() / 2, self.height() / 2
+            for dx in (-10, 0, 10):
+                p.drawEllipse(QPointF(cx + dx, cy), 2.2, 2.2)
+        finally:
+            if p.isActive():
+                p.end()
 
     def enterEvent(self, e):
         super().enterEvent(e)
@@ -15518,6 +15772,39 @@ class ReproductorOpening(QWidget):
             self.pantalla.setCurrentIndex(0)
 
 
+class DelegadoClip(QStyledItemDelegate):
+    def paint(self, p, opcion, indice):
+        p.save()
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = QRectF(opcion.rect).adjusted(3, 3, -3, -3)
+            fondo = QColor(Tema.c("input"))
+            acento = QColor(Tema.a1())
+            elegido = bool(opcion.state & QStyle.StateFlag.State_Selected)
+            p.setBrush(mezclar(fondo, acento, .16) if elegido else fondo)
+            p.setPen(QPen(acento if elegido else QColor(Tema.c("border")), 1))
+            p.drawRoundedRect(r, 9, 9)
+            icono = indice.data(Qt.ItemDataRole.DecorationRole)
+            if isinstance(icono, QIcon):
+                icono.paint(p, QRect(int(r.left()+5), int(r.top()+3), 94, 53))
+            x = r.left()+109
+            ancho = max(0, int(r.right()-x-7))
+            titulo = indice.data(Qt.ItemDataRole.DisplayRole) or ""
+            p.setPen(QColor(Tema.c("text")))
+            p.setFont(opcion.font)
+            p.drawText(QRectF(x,r.top()+8,ancho,23), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(titulo, Qt.TextElideMode.ElideRight, ancho))
+            peso = indice.data(Qt.ItemDataRole.UserRole+3)
+            if peso is not None:
+                fuente = QFont(opcion.font)
+                fuente.setPixelSize(max(10, p.fontMetrics().height()-4))
+                p.setFont(fuente)
+                p.setPen(mezclar(QColor(Tema.c("text")), fondo, .4))
+                p.drawText(QRectF(x,r.top()+32,ancho,19), Qt.AlignmentFlag.AlignVCenter, peso)
+        finally:
+            p.restore()
+
+
 class DelegadoTarjetaVoz(QStyledItemDelegate):
     def sizeHint(self, opcion, indice):
         return QSize(226, 192)
@@ -15605,12 +15892,78 @@ class DelegadoCatalogoOpening(QStyledItemDelegate):
             p.restore()
 
 
+class ImagenModoMusica(QWidget):
+    def __init__(self, fundir=False):
+        super().__init__()
+        self.ruta = ""
+        self.fundir = fundir
+        self.anterior = ""
+        self.espera = False
+        self.anim = QVariantAnimation(self)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.setDuration(460)
+        self.anim.valueChanged.connect(lambda _: self.update())
+        self.anim.finished.connect(self._fin)
+
+    def _fin(self):
+        self.anterior = ""
+        self.update()
+
+
+    def mostrar(self, ruta):
+        ruta = ruta or ""
+        if ruta == self.ruta:
+            return
+        self.anim.stop()
+        self.anterior = self.ruta if ruta and self.fundir else ""
+        self.espera = bool(self.anterior)
+        self.ruta = ruta
+        self.update()
+
+    def paintEvent(self, evento):
+        p = QPainter(self)
+        try:
+            p.fillRect(self.rect(), QColor(Tema.c("input")))
+            tam = max(self.width(), self.height()) * self.devicePixelRatioF()
+            lado = next((n for n in (256, 480, 960, 1920) if n >= tam), 1920)
+            pm = CACHE_GRANDE.obtener_diferido(self.ruta, lado, self) if self.ruta else QPixmap()
+            def dibujar(pm):
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                escala = min(self.width()/pm.width(), self.height()/pm.height())
+                ancho, alto = pm.width()*escala, pm.height()*escala
+                cuadro = QRectF((self.width()-ancho)/2, (self.height()-alto)/2, ancho, alto)
+                p.drawPixmap(cuadro, pm, QRectF(pm.rect()))
+            if self.anterior:
+                anterior = CACHE_GRANDE.obtener_diferido(self.anterior, lado, self)
+                if not anterior.isNull():
+                    dibujar(anterior)
+                if self.espera and not pm.isNull():
+                    self.espera = False
+                    self.anim.start()
+                p.setOpacity(float(self.anim.currentValue() or 0))
+            if not pm.isNull():
+                dibujar(pm)
+            elif self.fundir and not self.anterior:
+                if self.ruta and (self.ruta, lado) in CACHE_GRANDE.datos:
+                    texto = "Imagen no disponible · Pulsa Otra imagen"
+                elif self.ruta:
+                    texto = "Cargando imagen…"
+                else:
+                    texto = "No hay imágenes disponibles con este filtro"
+                p.setPen(QColor(Tema.c("text")))
+                p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, texto)
+        finally:
+            p.end()
+
+
 class NyuhuhuGallery(QMainWindow):
     IDX_OPENINGS = 2          # pestañas de una novela: Galería · Música · Openings · Top
     IDX_TOP = 3
     IDX_FICHA = 4
     IDX_CLIPS = 5
     IDX_VOCES = 6
+    PAG_MODO_MUSICA = 7
     PAG_OPENINGS = 6          # página «Openings» del panel principal
 
     def __init__(self):
@@ -15639,7 +15992,7 @@ class NyuhuhuGallery(QMainWindow):
         self._timer_guardar.setSingleShot(True)
         self._timer_guardar.timeout.connect(self.guardar_pendientes)
 
-        self.setWindowTitle("NyuhuhuGallery · Biblioteca VN")
+        self.setWindowTitle("Nyuhuhu Gallery 5.2.0")
         pant = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1920, pant.width()), min(1080, pant.height()))
         self.setMinimumSize(1000, 680)
@@ -15660,7 +16013,9 @@ class NyuhuhuGallery(QMainWindow):
 
     def aplicar_tema(self):
         app = QApplication.instance()
-        app.setFont(QFont(Tema.fuente, Tema.tam))
+        fuente = QFont(Tema.fuente, Tema.tam)
+        if app.font() != fuente:
+            app.setFont(fuente)
         estilo = construir_estilo()
         if estilo != self._estilo_cache:
             self._estilo_cache = estilo
@@ -15689,7 +16044,8 @@ class NyuhuhuGallery(QMainWindow):
         setattr(Tema, AJUSTES[clave], valor)
         self._pendientes[clave] = valor
         self._timer_guardar.start(500)
-        self.aplicar_tema()
+        if not getattr(self, "_editando_tema", False):
+            self.aplicar_tema()
 
     def guardar_pendientes(self):
         for clave, valor in self._pendientes.items():
@@ -15702,7 +16058,13 @@ class NyuhuhuGallery(QMainWindow):
     def abrir_ajustes(self, pestana=0):
         dlg = DialogoAjustes(self)
         dlg.tabs.setCurrentIndex(pestana)
-        dlg.exec()
+        self._editando_tema = True
+        try:
+            dlg.exec()
+        finally:
+            self._editando_tema = False
+        dlg.deleteLater()
+        QTimer.singleShot(0, self.aplicar_tema)
 
     def toast(self, texto, ms=3400):
         self.toast_w.mostrar(texto, ms)
@@ -15733,6 +16095,12 @@ class NyuhuhuGallery(QMainWindow):
             self.guia_pdf.close()
             self._detener_clips()
             self._detener_voces()
+        if hasattr(self,"barra_musica_normal"):
+            self.barra_musica_normal.setVisible(i != self.PAG_MODO_MUSICA)
+        if i != self.PAG_MODO_MUSICA and getattr(self,"_musica_full_activa",False):
+            self._musica_full_activa=False
+            if not self._musica_era_full:
+                self.showMaximized() if self._musica_era_max else self.showNormal()
         if i != 1 and hasattr(self, "opening"):
             self.opening.detener()
         if i != self.PAG_OPENINGS and hasattr(self, "opening_global"):
@@ -16036,9 +16404,11 @@ class NyuhuhuGallery(QMainWindow):
         self.pila.addWidget(self.construir_info_heroinas())
         self.pila.addWidget(self.construir_cronologia())
         self.pila.addWidget(self.construir_openings_global())       # página 6
+        self.pila.addWidget(self.construir_modo_musica())
         raiz.addWidget(self.pila, 1)
         self.pila.currentChanged.connect(self._al_cambiar_pagina)
-        raiz.addWidget(self.construir_barra_player())
+        self.barra_musica_normal = self.construir_barra_player()
+        raiz.addWidget(self.barra_musica_normal)
         self.fondo.overlay.raise_()
         self.toast_w = Toast(self.fondo)
 
@@ -16046,11 +16416,185 @@ class NyuhuhuGallery(QMainWindow):
         QShortcut(QKeySequence("Ctrl+I"), self, activated=self.importar_archivos)
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self.enfocar_busqueda)
         QShortcut(QKeySequence("Ctrl+A"), self, activated=self.seleccionar_todas)
-        QShortcut(QKeySequence("Escape"), self, activated=self.limpiar_seleccion)
+        QShortcut(QKeySequence("Escape"), self, activated=self._esc_vista_principal)
         QShortcut(QKeySequence("Ctrl+T"), self, activated=self.alternar_tema)
         QShortcut(QKeySequence("Ctrl+Space"), self, activated=self.alternar_play)
         QShortcut(QKeySequence("Ctrl+M"), self, activated=self.reproducir_aleatorio_global)
         QShortcut(QKeySequence("M"), self, activated=self.atajo_mover)
+
+    def construir_modo_musica(self):
+        vista=QWidget()
+        columna=QVBoxLayout(vista)
+        barra=QHBoxLayout()
+        titulo=QLabel("Modo Música")
+        titulo.setObjectName("heading")
+        barra.addWidget(titulo)
+        barra.addStretch()
+        otra=BotonAnimado("Otra imagen")
+        otra.clicked.connect(self._otra_imagen_musical)
+        barra.addWidget(otra)
+        self.modo_musica_h=QCheckBox("Incluir CG H")
+        self.modo_musica_h.toggled.connect(self._reiniciar_imagenes_musicales)
+        barra.addWidget(self.modo_musica_h)
+        cerrar=BotonAnimado("Esc · Salir")
+        cerrar.clicked.connect(self.salir_modo_musica)
+        barra.addWidget(cerrar)
+        columna.addLayout(barra)
+        fila=QHBoxLayout()
+        panel = QFrame()
+        panel.setObjectName("panel")
+        panel.setMinimumWidth(320)
+        panel.setMaximumWidth(575)
+        lado = QVBoxLayout(panel)
+        lado.setContentsMargins(18, 18, 18, 14)
+        lado.setSpacing(10)
+        self.portada_musical = ImagenModoMusica()
+        self.portada_musical.setMinimumHeight(180)
+        lado.addWidget(self.portada_musical, 1)
+        self.txt_musica_modo = QLabel()
+        self.txt_musica_modo.setObjectName("heading")
+        self.txt_musica_modo.setWordWrap(True)
+        self.sub_musica_modo = QLabel()
+        self.sub_musica_modo.setObjectName("muted")
+        self.sub_musica_modo.setWordWrap(True)
+        for etiqueta in (self.txt_musica_modo, self.sub_musica_modo):
+            etiqueta.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            lado.addWidget(etiqueta)
+        self.pos_musica_modo = QSlider(Qt.Orientation.Horizontal)
+        self.pos_musica_modo.setAccessibleName("Posición de la canción")
+        self.pos_musica_modo.sliderMoved.connect(self.player.setPosition)
+        lado.addWidget(self.pos_musica_modo)
+        self.tiempo_musica_modo = QLabel()
+        self.tiempo_musica_modo.setObjectName("muted")
+        self.tiempo_musica_modo.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        lado.addWidget(self.tiempo_musica_modo)
+        controles = QHBoxLayout()
+        controles.addStretch()
+        for icono, nombre, fn, tam in (
+                ("prev", "Anterior", lambda: self.siguiente(-1), 46),
+                ("play", "Reproducir o pausar", self.alternar_play, 66),
+                ("next", "Siguiente", lambda: self.siguiente(1), 46),
+                ("dice", "Otra canción al azar", self.reproducir_aleatorio_global, 42)):
+            boton = BotonRedondo(lado=tam, primario=icono == "play", icono=icono)
+            boton.setToolTip(nombre)
+            boton.setAccessibleName(nombre)
+            boton.clicked.connect(fn)
+            controles.addWidget(boton)
+            if icono == "play":
+                self.play_musica_modo = boton
+        controles.addStretch()
+        lado.addLayout(controles)
+        volumen = QHBoxLayout()
+        icono_volumen = IconoVolumen()
+        icono_volumen.clic.connect(self.alternar_silencio)
+        volumen.addWidget(icono_volumen)
+        self.vol_musica_modo = QSlider(Qt.Orientation.Horizontal)
+        self.vol_musica_modo.setAccessibleName("Volumen de música")
+        self.vol_musica_modo.setRange(0, 100)
+        self.vol_musica_modo.valueChanged.connect(icono_volumen.poner)
+        self.vol_musica_modo.valueChanged.connect(lambda n: self.sl_vol.setValue(n))
+        volumen.addWidget(self.vol_musica_modo, 1)
+        lado.addLayout(volumen)
+        fila.addWidget(panel, 2)
+        self.imagen_musical=ImagenModoMusica(fundir=True)
+        fila.addWidget(self.imagen_musical, 4)
+        columna.addLayout(fila,1)
+        self._imagenes_musicales=[]
+        self._pagina_antes_musica=0
+        self._intervalo_visual=-1
+        self._musica_full_activa=False
+        return vista
+
+    def abrir_modo_musica(self):
+        if self.pila.currentIndex()==self.PAG_MODO_MUSICA:
+            return
+        self._pagina_antes_musica=self.pila.currentIndex()
+        self._musica_era_max=self.isMaximized()
+        self._musica_era_full=self.isFullScreen()
+        self._musica_full_activa=True
+        self.pila.setCurrentIndex(self.PAG_MODO_MUSICA)
+        self.showFullScreen()
+        self.vol_musica_modo.setValue(self.sl_vol.value())
+        self.txt_musica_modo.setText("Sin música")
+        self.sub_musica_modo.clear()
+        QTimer.singleShot(0, self._arrancar_modo_musica)
+
+    def _arrancar_modo_musica(self):
+        if self.pila.currentIndex() == self.PAG_MODO_MUSICA:
+            self.reproducir_aleatorio_global()
+            self._actualizar_posicion_modo(self.player.position())
+
+    def salir_modo_musica(self):
+        if self.pila.currentIndex()==self.PAG_MODO_MUSICA:
+            self.imagen_musical.mostrar("")
+            self.portada_musical.mostrar("")
+            self._imagenes_musicales.clear()
+            self.pila.setCurrentIndex(self._pagina_antes_musica)
+            if self._pagina_antes_musica==1:
+                self._al_cambiar_pestana_juego(self.tabs_juego.currentIndex())
+
+    def _esc_vista_principal(self):
+        if self.pila.currentIndex()==self.PAG_MODO_MUSICA:
+            self.salir_modo_musica()
+        else:
+            self.limpiar_seleccion()
+
+    def _actualizar_posicion_modo(self, pos):
+        if self.pila.currentIndex()!=self.PAG_MODO_MUSICA:
+            return
+        dur=self.player.duration()
+        icono = "pause" if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState else "play"
+        if self.play_musica_modo.icono != icono:
+            self.play_musica_modo.set_icono(icono)
+        self.pos_musica_modo.setMaximum(dur)
+        if not self.pos_musica_modo.isSliderDown():
+            self.pos_musica_modo.setValue(pos)
+        texto=f"{_fmt_tiempo(pos)} / {_fmt_tiempo(dur)}"
+        if self.tiempo_musica_modo.text()!=texto:
+            self.tiempo_musica_modo.setText(texto)
+        # Reparte el tema en bloques completos de 7–12 segundos.
+        partes=max(1,round(dur/9000))
+        bloque=min(partes-1,pos*partes//dur) if dur else 0
+        if bloque!=self._intervalo_visual:
+            self._intervalo_visual=bloque
+            self._otra_imagen_musical()
+
+    def _reiniciar_imagenes_musicales(self):
+        self._imagenes_musicales.clear()
+        self.imagen_musical.mostrar("")
+        self._intervalo_visual=0
+        if self.pila.currentIndex()!=self.PAG_MODO_MUSICA:
+            return
+        actual=self.cola[self.cola_idx] if 0<=self.cola_idx<len(self.cola) else None
+        if actual:
+            titulo,_,novela,portada=actual
+            self.txt_musica_modo.setText(titulo)
+            self.sub_musica_modo.setText(novela)
+            self.portada_musical.mostrar(portada or "")
+        self._otra_imagen_musical()
+
+    def _otra_imagen_musical(self):
+        if self.pila.currentIndex()!=self.PAG_MODO_MUSICA or not 0<=self.cola_idx<len(self.cola):
+            return
+        anterior=self.imagen_musical.ruta
+        if not self._imagenes_musicales:
+            _,ruta,novela,_=self.cola[self.cola_idx]
+            filas=self.conn.execute("""
+                SELECT DISTINCT i.ruta FROM imagenes i JOIN juegos j ON j.id=i.juego_id
+                WHERE j.id=COALESCE((SELECT juego_id FROM musica WHERE ruta=? LIMIT 1),j.id)
+                  AND j.nombre=? AND (i.categoria='CG normal' OR (? AND i.categoria='CG H'))
+            """,(ruta,novela,int(self.modo_musica_h.isChecked())))
+            self._imagenes_musicales=[r for (r,) in filas]
+            random.shuffle(self._imagenes_musicales)
+            if len(self._imagenes_musicales)>1 and self._imagenes_musicales[-1]==anterior:
+                self._imagenes_musicales.reverse()
+        while self._imagenes_musicales:
+            ruta=self._imagenes_musicales.pop()
+            if Path(ruta).is_file():
+                if ruta!=anterior:
+                    self.imagen_musical.mostrar(ruta)
+                return
+        self.imagen_musical.mostrar(anterior if anterior and Path(anterior).is_file() else "")
 
     def construir_biblioteca(self):
         w = QWidget()
@@ -16080,6 +16624,7 @@ class NyuhuhuGallery(QMainWindow):
             ("Favoritas", "♡", self.abrir_favoritos),
             ("Ranking", "♕", self.abrir_hall),
             ("Personajes", "♙", self.abrir_info_heroinas),
+            ("Modo Música", "♫", self.abrir_modo_musica),
             ("Cronología", "▤", self.abrir_cronologia),
             ("Openings", "▷", self.abrir_openings),
             ("Personalizar", "✎", self.abrir_ajustes),
@@ -17437,7 +17982,8 @@ class NyuhuhuGallery(QMainWindow):
         self.sl_vol = QSlider(Qt.Orientation.Horizontal)
         self.sl_vol.setObjectName("volumen")
         self.sl_vol.setRange(0, 100)
-        self.sl_vol.setValue(MUSICA_VOLUMEN)
+        self.sl_vol.setValue(self._volumen_musica)
+        self.ic_vol.poner(self._volumen_musica)
         self.sl_vol.setFixedWidth(110)
         self.sl_vol.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sl_vol.valueChanged.connect(self.cambiar_volumen)
@@ -17461,6 +18007,7 @@ class NyuhuhuGallery(QMainWindow):
         self._timer_mp3 = QTimer(self)
         self._timer_mp3.setSingleShot(True)
         self._timer_mp3.timeout.connect(self._siguiente_mp3)
+        self._exportaciones_adjuntos = {}
         self._ffmpeg = recurso("ffmpeg.exe")
         if not self._ffmpeg.is_file():
             try:
@@ -17469,7 +18016,12 @@ class NyuhuhuGallery(QMainWindow):
             except (ImportError, RuntimeError):
                 self._ffmpeg = shutil.which("ffmpeg")
         self.audio = QAudioOutput()
-        self.audio.setVolume(MUSICA_VOLUMEN / 100)
+        fila = self.conn.execute("SELECT valor FROM ajustes WHERE clave = 'volumen_musica'").fetchone()
+        try:
+            self._volumen_musica = max(0, min(100, int(fila[0]))) if fila else MUSICA_VOLUMEN
+        except (ValueError, TypeError):
+            self._volumen_musica = MUSICA_VOLUMEN
+        self.audio.setVolume(self._volumen_musica / 100)
         self.player = QMediaPlayer()
         self.player.setAudioOutput(self.audio)
         self.player.positionChanged.connect(self.al_posicion)
@@ -17482,6 +18034,10 @@ class NyuhuhuGallery(QMainWindow):
     def cambiar_volumen(self, v):
         self.audio.setVolume(v / 100)
         self.ic_vol.poner(v)
+        self.vol_musica_modo.setValue(v)
+        self._volumen_musica = v
+        self._pendientes["volumen_musica"] = v
+        self._timer_guardar.start(500)
 
     def alternar_silencio(self):
         if self.sl_vol.value() > 0:
@@ -17496,6 +18052,7 @@ class NyuhuhuGallery(QMainWindow):
         return f"{s // 60}:{s % 60:02d}"
 
     def al_posicion(self, pos):
+        self._actualizar_posicion_modo(pos)
         if not self.sl_pos.isSliderDown():
             self.sl_pos.setValue(pos)
         self.lbl_t1.setText(self.formato_tiempo(pos))
@@ -17505,6 +18062,9 @@ class NyuhuhuGallery(QMainWindow):
         self.lbl_t2.setText(self.formato_tiempo(dur))
 
     def al_estado(self, estado):
+        if hasattr(self, "play_musica_modo"):
+            self.play_musica_modo.set_icono(
+                "pause" if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState else "play")
         sonando = estado == QMediaPlayer.PlaybackState.PlayingState
         self.btn_play.set_icono("pause" if sonando else "play")
         self.eq.activar(sonando)
@@ -17562,6 +18122,8 @@ class NyuhuhuGallery(QMainWindow):
             self.lista_musica.ruta_sonando_n = os.path.normcase(os.path.normpath(ruta))
             self.lista_musica.viewport().update()
         self._preparar_mp3(Path(ruta), titulo)
+        if self.pila.currentIndex()==self.PAG_MODO_MUSICA:
+            self._reiniciar_imagenes_musicales()
 
     def _archivo_equilibrado(self, ruta):
         if ruta.suffix.lower() != ".mp3" or not self._ffmpeg:
@@ -17594,6 +18156,13 @@ class NyuhuhuGallery(QMainWindow):
         salida = self._archivo_equilibrado(ruta)
         if salida is None or salida.is_file():
             self._abrir_musica(salida or ruta)
+            return
+        if self.pila.currentIndex() == self.PAG_MODO_MUSICA:
+            # Start immediately; use the normalized copy on the next play.
+            self._abrir_musica(ruta)
+            if not self._trabajo_mp3 or self._trabajo_mp3[0] != ruta:
+                self._cola_mp3[ruta] = None
+                self._timer_mp3.start(100)
             return
         self._pedido_mp3 = (ruta, titulo)
         self.lbl_pista.setText(f"Preparando por primera vez: {titulo}")
@@ -18164,6 +18733,7 @@ class NyuhuhuGallery(QMainWindow):
         self._proceso_miniatura_clip = None
         self.lista_clips = QListWidget()
         self.lista_clips.setIconSize(QSize(94, 53))
+        self.lista_clips.setItemDelegate(DelegadoClip(self.lista_clips))
         self.lista_clips.setUniformItemSizes(True)
         self.lista_clips.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.lista_clips.itemClicked.connect(self.reproducir_clip)
@@ -18191,6 +18761,9 @@ class NyuhuhuGallery(QMainWindow):
         editar = BotonAnimado("Editar personajes")
         editar.clicked.connect(lambda: self._editar_adjuntos_personajes("clips"))
         lado.addWidget(editar)
+        comprimir = BotonAnimado("Comprimir clip")
+        comprimir.clicked.connect(self.comprimir_clip)
+        lado.addWidget(comprimir)
         lado.addWidget(self._boton_ubicacion_adjunto(self.lista_clips))
         cuerpo.addWidget(panel)
         return vista
@@ -18218,6 +18791,8 @@ class NyuhuhuGallery(QMainWindow):
             try:
                 info = Path(ruta).stat()
                 clave = (ruta, info.st_size, info.st_mtime_ns)
+                peso = f"{info.st_size / 1_000_000:.2f} MB".replace(".", ",")
+                item.setData(Qt.ItemDataRole.UserRole + 3, peso)
                 item.setData(Qt.ItemDataRole.UserRole + 2, clave)
                 if clave in self._miniaturas_clips:
                     icono = self._miniaturas_clips[clave]
@@ -18742,6 +19317,157 @@ class NyuhuhuGallery(QMainWindow):
         if jid == self.juego_id:
             self.cargar_voces(cursor.lastrowid)
         self.toast("Audio adjuntado.")
+        self._exportar_voz_mp4(destino)
+
+    def _exportar_voz_mp4(self, ruta):
+        nombre = ruta.with_suffix(".mp4").name
+        copiar = ["-map", "0:a:0", "-c:a", "copy"]
+        convertir = ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k", "-threads", "1"]
+        carpeta = (ruta.parent / "MP4").resolve()
+        if carpeta.parent != ruta.parent.resolve():
+            self.toast("La carpeta MP4 debe estar dentro de Voces.")
+            return
+        self._exportar_adjunto(ruta, nombre, [copiar, convertir], carpeta=carpeta)
+
+    def comprimir_clip(self):
+        item = self.lista_clips.currentItem()
+        if item is None:
+            self.toast("Selecciona un clip para comprimir.")
+            return
+        ruta = Path(item.data(Qt.ItemDataRole.UserRole))
+        if not ruta.is_file():
+            self.toast("El clip ya no está en el disco.")
+            return
+        if ruta in self._exportaciones_adjuntos:
+            self.toast("Ya se está comprimiendo este clip.")
+            return
+        vid = item.data(Qt.ItemDataRole.UserRole + 1)
+        jid = self.juego_id
+        opciones = ["Alta calidad · mayor ahorro", "Sin pérdida · solo si el archivo puede reducirse"]
+        opcion, ok = QInputDialog.getItem(
+            self, "Comprimir clip", "El clip original se reemplazará solo si el resultado pesa menos.",
+            opciones, 0, False)
+        if not ok:
+            return
+        if opcion == opciones[0]:
+            pistas = ["-map", "0:V:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "medium",
+                      "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-threads", "2"]
+        else:
+            pistas = ["-map", "0", "-c", "copy"]
+        self._exportar_adjunto(ruta, ruta.with_suffix(".mp4").name, [pistas], clip=(jid, vid))
+
+    def _reemplazar_clip_comprimido(self, origen, temporal, clip, firma):
+        jid, vid = clip
+        fila = self.conn.execute("SELECT ruta FROM clips WHERE id=? AND juego_id=?", (vid, jid)).fetchone()
+        info = origen.stat()
+        if (not fila or Path(fila[0]) != origen or
+                (info.st_size, info.st_mtime_ns) != firma):
+            raise OSError("El clip cambió durante la compresión")
+        reproductor = self.clips_reproductor
+        if reproductor and Path(reproductor.player.source().toLocalFile()) == origen:
+            reproductor.soltar()
+        if origen.suffix.lower() == ".mp4":
+            temporal.replace(origen)
+        else:
+            destino = nombre_disponible(origen.parent, origen.with_suffix(".mp4").name)
+            respaldo = temporal.with_suffix(".original")
+            origen.rename(respaldo)
+            try:
+                temporal.rename(destino)
+                with self.conn:
+                    self.conn.execute("UPDATE clips SET ruta=? WHERE id=? AND juego_id=?",
+                                      (str(destino), vid, jid))
+            except (OSError, sqlite3.Error):
+                if destino.exists() and not temporal.exists():
+                    destino.rename(temporal)
+                respaldo.rename(origen)
+                raise
+            self._borrar_archivo_temporal(respaldo)
+        if self.juego_id == jid and self.tabs_juego.currentIndex() == self.IDX_CLIPS:
+            self.cargar_clips(vid)
+
+    def _exportar_adjunto(self, origen, nombre, intentos, *, clip=None, carpeta=None):
+        es_clip = clip is not None
+        carpeta = carpeta or origen.parent
+        if not self._ffmpeg:
+            self.toast("FFmpeg no está disponible para crear la copia.")
+            return
+        if origen in self._exportaciones_adjuntos:
+            return
+        try:
+            info = origen.stat()
+            peso_original = info.st_size
+            firma = (peso_original, info.st_mtime_ns)
+            carpeta.mkdir(exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=carpeta, suffix=".part.mp4",
+                                             prefix=".nyuhuhu-", delete=False) as archivo:
+                temporal = Path(archivo.name)
+        except OSError:
+            self.toast("No se pudo preparar la copia junto al archivo original.")
+            return
+
+        proceso = QProcess(self)
+        proceso.setStandardOutputFile(QProcess.nullDevice())
+        proceso.setStandardErrorFile(QProcess.nullDevice())
+        self._exportaciones_adjuntos[origen] = proceso
+        siguiente = iter(intentos)
+        progreso = None
+        if es_clip:
+            progreso = QProgressDialog(f"Comprimiendo «{origen.name}»…", "Cancelar", 0, 0, self)
+            progreso.setWindowTitle("Comprimir clip")
+            progreso.setAutoClose(False)
+            progreso.setAutoReset(False)
+            progreso.setMinimumDuration(450)
+            progreso.canceled.connect(proceso.kill)
+            progreso.setValue(0)
+
+        def iniciar(opciones):
+            proceso.start(str(self._ffmpeg), ["-nostdin", "-v", "error", "-y", "-threads", "2",
+                "-protocol_whitelist", "file,pipe", "-i", str(origen),
+                *opciones, "-movflags", "+faststart", "-f", "mp4", str(temporal)])
+
+        def terminar(exito, reintentar=True):
+            if self._exportaciones_adjuntos.get(origen) is not proceso:
+                return
+            cancelado = progreso is not None and progreso.wasCanceled()
+            alternativas = next(siguiente, None) if not exito and reintentar and not cancelado else None
+            if alternativas is not None:
+                QTimer.singleShot(0, lambda: iniciar(alternativas))
+                return
+            self._exportaciones_adjuntos.pop(origen)
+            if progreso is not None:
+                progreso.reset()
+                progreso.deleteLater()
+            proceso.deleteLater()
+            try:
+                if cancelado:
+                    return
+                if not exito:
+                    self.toast("No se pudo crear la copia MP4. El original sigue disponible.")
+                    return
+                peso = temporal.stat().st_size
+                if not peso:
+                    raise OSError("Exportación vacía")
+                if es_clip and peso >= peso_original:
+                    self.toast("El clip no se pudo reducir con este ajuste. Se conservó el original.")
+                    return
+                if es_clip:
+                    self._reemplazar_clip_comprimido(origen, temporal, clip, firma)
+                    ahorro = 100*(peso_original-peso)/peso_original
+                    self.toast(f"Clip reemplazado · {peso_original/1e6:.2f} → "
+                               f"{peso/1e6:.2f} MB ({ahorro:.0f} % menos).")
+                else:
+                    temporal.rename(nombre_disponible(carpeta, nombre))
+            except (OSError, sqlite3.Error):
+                self.toast("No se pudo guardar el resultado de la conversión.")
+            finally:
+                self._borrar_archivo_temporal(temporal)
+
+        proceso.finished.connect(lambda codigo, estado: terminar(
+            codigo == 0 and estado == QProcess.ExitStatus.NormalExit))
+        proceso.errorOccurred.connect(lambda error: terminar(False, False)
+            if error == QProcess.ProcessError.FailedToStart else None)
+        iniciar(next(siguiente))
 
     def _iniciar_reproductor_voces(self):
         self.voces_player = QMediaPlayer(self)
@@ -19146,6 +19872,8 @@ class NyuhuhuGallery(QMainWindow):
 
     def reproducir_aleatorio_global(self):
         pistas = self.pistas()
+        if self.pila.currentIndex() == self.PAG_MODO_MUSICA:
+            pistas = [pista for pista in pistas if Path(pista[1]).is_file()]
         if not pistas:
             self.toast("Aún no hay música: añade MP3 en la pestaña Música de una novela")
             return
@@ -20293,7 +21021,7 @@ class NyuhuhuGallery(QMainWindow):
         self._azar_seiyuus = {}
         self._info_cargada = set()            # pestañas ya cargadas: cada una se carga SOLO al abrirla
         self._lista_cumples, self._comparten, self._sin_dia_cumples = [], {}, 0
-        self._mes_cumple = 0
+        self._mes_cumple = datetime.date.today().month
         self._grupos_seiyuu = []
         self.modo_seiyuu = "azar"
         self.tabs_info = QTabWidget()
@@ -20315,13 +21043,17 @@ class NyuhuhuGallery(QMainWindow):
         self.banner_cumple = BannerCumple()
         self.banner_cumple.abrir.connect(self.abrir_heroina_desde_hall)
         v.addWidget(self.banner_cumple)
+        self.panel_cumples_hoy = ContenedorCuadricula(270)
+        self.panel_cumples_hoy.setMaximumHeight(160)
+        self.panel_cumples_hoy.hide()
+        v.addWidget(self.panel_cumples_hoy)
 
         self.fila_fiesta = QWidget()               # solo aparece cuando HOY es un cumpleaños
         h = QHBoxLayout(self.fila_fiesta)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(8)
         self.b_celebrar = BotonAnimado("🎉 ¡Celebrar!", primario=True)
-        self.b_regalo = BotonAnimado("🎁 Otro regalo")
+        self.b_regalo = BotonAnimado("Otra imagen")
         self.b_ver_cumple = BotonAnimado("🖼 Ver su galería")
         self.b_sig_cumple = BotonAnimado("💞 Siguiente cumpleañera")
         for b in (self.b_celebrar, self.b_regalo, self.b_ver_cumple, self.b_sig_cumple):
@@ -20329,7 +21061,7 @@ class NyuhuhuGallery(QMainWindow):
             h.addWidget(b)
         h.addStretch()
         self.b_celebrar.clicked.connect(self.banner_cumple.celebrar)
-        self.b_regalo.clicked.connect(self._otro_regalo)
+        self.b_regalo.hide()
         self.b_ver_cumple.clicked.connect(self._ver_cumpleanera)
         self.b_sig_cumple.clicked.connect(self._siguiente_cumpleanera)
         self.fila_fiesta.hide()
@@ -20429,14 +21161,12 @@ class NyuhuhuGallery(QMainWindow):
             f"SELECT COUNT(*), COALESCE(SUM(favorito), 0) FROM imagenes "
             f"WHERE heroina_id IN ({q})", g["ids"]).fetchone()
         item = dict(id=g["id"], ids=g["ids"], nombre=g["nombre"],
-                    pm=avatar(g["foto"], 280, parse_enc(g["enc"])), dias=g["dias"],
+                    pm=None, foto=g["foto"], enc=parse_enc(g["enc"]), dias=g["dias"],
                     cumple=g["cumple"], zodiaco=g["zodiaco"], novelas=" · ".join(g["novelas"]),
                     caps=caps, favs=int(favs or 0), seiyuu=g["seiyuu"], regalo=None,
                     regalo_ruta="",
                     frase=FRASES_CUMPLE[(datetime.date.today().toordinal() + g["id"])
                                         % len(FRASES_CUMPLE)])
-        if g["dias"] == 0:
-            item["regalo"], item["regalo_ruta"] = self._regalo(g["ids"])
         return item
 
     def _cargar_cumples(self):
@@ -20449,7 +21179,10 @@ class NyuhuhuGallery(QMainWindow):
             elegidos = [g for g in lista if g["dias"] == lista[0]["dias"]]
         else:
             elegidos = []
-        self.banner_cumple.poner([self._item_banner(g) for g in elegidos[:6]])
+        self.banner_cumple.poner([self._item_banner(g) for g in elegidos])
+        self.panel_cumples_hoy.poner_por_partes(
+            [lambda g=g: self._fila_cumple(g) for g in hoy] if len(hoy) > 1 else [])
+        self.panel_cumples_hoy.setVisible(len(hoy) > 1)
         self._actualizar_fiesta()
 
         mes_hoy = datetime.date.today().month
@@ -20475,7 +21208,7 @@ class NyuhuhuGallery(QMainWindow):
             extra.append("💞 mismo día que " + ", ".join(otros[:2]))
         if g["seiyuu"]:
             extra.append("🎙 " + g["seiyuu"])
-        t = TarjetaCumple(avatar(g["foto"], 200, parse_enc(g["enc"])), g, pill,
+        t = TarjetaCumple(None, g, pill,
                           "  ·  ".join(extra))
         t.clic.connect(lambda hid=g["id"]: self.abrir_heroina_desde_hall(hid))
         return t
@@ -20507,7 +21240,7 @@ class NyuhuhuGallery(QMainWindow):
         self.lbl_cumples.setText(
             f"{len(sel)} de {len(self._lista_cumples)}" + (f" · en {nombre_mes}" if mes else "")
             + (" · faltan por cumplir" if faltan else "")
-            + "  ·  doble clic para abrir su galería")
+            )
 
     def _llenar_meses(self, cuentas):
         c = self.c_mes_cumple
@@ -20529,7 +21262,7 @@ class NyuhuhuGallery(QMainWindow):
         b = self.banner_cumple
         self.fila_fiesta.setVisible(b.hoy())
         self.b_sig_cumple.setVisible(len(b.items) > 1)
-        self.b_regalo.setVisible(b.hoy())
+        self.b_regalo.hide()
 
     def _otro_regalo(self):
         a = self.banner_cumple.actual()
@@ -20752,10 +21485,58 @@ class NyuhuhuGallery(QMainWindow):
         self.vista_datos = DatosNovelasVista()
         self.vista_datos.abrir.connect(self.entrar_juego)
         self.tabs_crono = QTabWidget()
-        self.tabs_crono.addTab(con_scroll(self.vista_crono), "⏳ Cronología")
-        self.tabs_crono.addTab(con_scroll(self.vista_datos), "📊 Datos")
+        linea = QWidget()
+        linea_lay = QVBoxLayout(linea)
+        linea_lay.setContentsMargins(0, 0, 0, 0)
+        linea_lay.addWidget(self.vista_crono)
+        self.crono_sin_fechas = QWidget()
+        self.crono_sin_fechas_lay = QVBoxLayout(self.crono_sin_fechas)
+        linea_lay.addWidget(self.crono_sin_fechas)
+        self.tabs_crono.addTab(con_scroll(linea), "⏳ Cronología")
+        datos_panel = QWidget()
+        datos_lay = QVBoxLayout(datos_panel)
+        datos_lay.setContentsMargins(0, 0, 0, 0)
+        datos_lay.addWidget(self.vista_datos)
+        ficha_titulo = QLabel("Fichas de novelas")
+        ficha_titulo.setObjectName("heading")
+        datos_lay.addWidget(ficha_titulo)
+        self.crono_datos = ContenedorCuadricula(455)
+        self.crono_datos.setMinimumHeight(500)
+        datos_lay.addWidget(self.crono_datos)
+        self.tabs_crono.addTab(con_scroll(datos_panel), "📊 Datos")
         v.addWidget(self.tabs_crono, 1)
         return w
+
+    def _tarjeta_crono(self, nombre, datos, id_=None, portada=None):
+        tarjeta = QFrame()
+        tarjeta.setObjectName("panel")
+        fila = QHBoxLayout(tarjeta)
+        fila.setContentsMargins(14, 10, 14, 10)
+        fila.setSpacing(14)
+        if portada:
+            imagen = ImagenModoMusica()
+            imagen.setFixedSize(88, 120)
+            imagen.mostrar(portada)
+            fila.addWidget(imagen)
+        col = QVBoxLayout()
+        col.setSpacing(6)
+        col.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        titulo = QLabel(nombre)
+        titulo.setTextFormat(Qt.TextFormat.PlainText)
+        titulo.setObjectName("heading")
+        titulo.setWordWrap(True)
+        col.addWidget(titulo)
+        texto = QLabel(datos)
+        texto.setTextFormat(Qt.TextFormat.PlainText)
+        texto.setWordWrap(True)
+        texto.setObjectName("muted")
+        col.addWidget(texto)
+        fila.addLayout(col, 1)
+        if id_ is not None:
+            abrir = BotonAnimado("Abrir")
+            abrir.clicked.connect(lambda: self.entrar_juego(id_))
+            fila.addWidget(abrir)
+        return tarjeta
 
     def abrir_cronologia(self):
         self.cargar_cronologia()
@@ -20785,6 +21566,7 @@ class NyuhuhuGallery(QMainWindow):
             else:
                 filas.append(f)
         self.vista_crono.poner(filas)
+        self._cargar_crono_sin_fechas(filas)
         novelas = [dict(id=f[0], nombre=f[1], portada=f[2], enc=parse_enc(f[3]),
                         horas=0.0 if f[9] else float(f[4] or 0), nota=float(f[10] or 0),
                         caps=int(f[7] or 0)) for f in base]
@@ -20800,6 +21582,52 @@ class NyuhuhuGallery(QMainWindow):
         if st["horas"]:
             partes.append(f"{fmt_horas(st['horas'])} jugadas en total")
         self.lbl_crono.setText("  ·  ".join(partes))
+        self._cargar_fichas_crono()
+
+    def _cargar_crono_sin_fechas(self, filas):
+        layout = self.crono_sin_fechas_lay
+        while layout.count():
+            tarjeta = layout.takeAt(0).widget()
+            tarjeta.hide()
+            tarjeta.deleteLater()
+        trazadas = {(it["id"], it["nombre"]) for it in self.vista_crono.items}
+        faltan = [f for f in filas if (f[0], f[1]) not in trazadas]
+        self.crono_sin_fechas.setVisible(bool(faltan))
+        if faltan:
+            titulo = QLabel("Lecturas sin duración calculable")
+            titulo.setObjectName("heading")
+            layout.addWidget(titulo)
+        for jid, nombre, portada, _, horas, _, _, _, _, excluir_horas, _ in faltan:
+            detalle = ("" if excluir_horas else fmt_horas(float(horas or 0))) or "Horas sin registrar"
+            layout.addWidget(self._tarjeta_crono(nombre, detalle + "  ·  Días sin calcular", jid, portada))
+
+    def _cargar_fichas_crono(self):
+        filas = self.conn.execute("""
+            SELECT j.id, j.nombre, j.portada, f.lanzamiento, f.lanzamiento_steam,
+                   f.desarrolladora, f.vndb, f.guia,
+                   COALESCE(c.total, 0), COALESCE(v.total, 0)
+            FROM juegos j
+            LEFT JOIN ficha_novela f ON f.juego_id = j.id
+            LEFT JOIN (SELECT juego_id, COUNT(*) total FROM clips GROUP BY juego_id) c
+                ON c.juego_id = j.id
+            LEFT JOIN (SELECT juego_id, COUNT(*) total FROM voces GROUP BY juego_id) v
+                ON v.juego_id = j.id
+            ORDER BY j.nombre COLLATE NOCASE
+        """)
+        fabricas = []
+        for jid, nombre, portada, estreno, steam, dev, vndb, guia, clips, voces in filas:
+            ficha = [f"{campo}  {valor}" for campo, valor in (
+                ("Desarrolladora", dev), ("Estreno original", estreno), ("Estreno en Steam", steam))
+                     if valor]
+            enlaces = [etiqueta for etiqueta, valor in (("VNDB", vndb), ("Guía PDF", guia)) if valor]
+            if enlaces:
+                ficha.append(" · ".join(enlaces))
+            if clips or voces:
+                ficha.append(f"{clips} clips  ·  {voces} voces")
+            if ficha:
+                datos = (nombre, "\n".join(ficha), jid, portada)
+                fabricas.append(lambda datos=datos: self._tarjeta_crono(*datos))
+        self.crono_datos.poner_por_partes(fabricas, "Añade datos desde Ficha y guía.")
 
     def _pendientes_clasif_h(self):
         """Heroínas (una por nombre, de todas las novelas) que aún no tienen sí/no de H."""
@@ -20902,35 +21730,23 @@ class NyuhuhuGallery(QMainWindow):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 12, 0, 0)
-        v.setSpacing(10)
+        v.setSpacing(16)
         self.lbl_medidas = QLabel("")
-        self.lbl_medidas.setObjectName("muted")
+        self.lbl_medidas.setObjectName("heading")
         self.lbl_medidas.setWordWrap(True)
-        v.addWidget(self.lbl_medidas)
-        chips = QGridLayout()
-        chips.setSpacing(8)
-        self.grupo_medidas = QButtonGroup(self)
-        self.grupo_medidas.setExclusive(True)
-        self.chips_medidas = {}
-        for k, (clave, texto) in enumerate(MODOS_MEDIDAS + (("campeonas", "👑 Las campeonas"),)):
-            b = BotonAnimado(texto)
-            b.setToolTip(DESCRIPCION_MEDIDAS.get(clave, ""))
-            b.setCheckable(True)
-            b.setAutoDefault(False)
-            b.clicked.connect(lambda _=False, c=clave: self.elegir_modo_medidas(c))
-            self.grupo_medidas.addButton(b)
-            self.chips_medidas[clave] = b
-            chips.addWidget(b, k // 7, k % 7)
-        chips.setColumnStretch(7, 1)
-        v.addLayout(chips)
-        self.lbl_desc_medidas = QLabel("")          # qué significa el apartado elegido
-        self.lbl_desc_medidas.setWordWrap(True)
-        self.lbl_desc_medidas.setObjectName("muted")
-        v.addWidget(self.lbl_desc_medidas)
+        barra = QHBoxLayout()
+        barra.addWidget(self.lbl_medidas, 1)
+        self.selector_medidas = QComboBox()
+        for clave, texto in MODOS_MEDIDAS + (("campeonas", "👑 Las campeonas"),):
+            self.selector_medidas.addItem(texto, clave)
+        self.selector_medidas.setCurrentIndex(self.selector_medidas.findData("alta"))
+        self.selector_medidas.currentIndexChanged.connect(
+            lambda _: self.elegir_modo_medidas(self.selector_medidas.currentData()))
+        barra.addWidget(self.selector_medidas)
+        v.addLayout(barra)
         self.cont_medidas = ContenedorFilas()
         v.addWidget(self.cont_medidas, 1)
         self.modo_medidas = "alta"
-        self.chips_medidas["alta"].setChecked(True)
         self._datos_medidas = []
         return w
 
@@ -21023,13 +21839,9 @@ class NyuhuhuGallery(QMainWindow):
             ctx["max_alt"] = max(h["altura"] for h in con_alt)
         if con_med:
             ctx["ref_med"] = max(max(h["busto"], h["cadera"]) for h in con_med)
-        self.lbl_medidas.setText(
-            f"{len(datos)} {'heroína' if len(datos) == 1 else 'heroínas'} con datos "
-            "(ranking global de todas tus novelas)  ·  doble clic para abrir su galería")
-
         modo = self.modo_medidas
-        titulo_modo = "Las campeonas" if modo == "campeonas" else dict(MODOS_MEDIDAS).get(modo, "")
-        self.lbl_desc_medidas.setText(f"<b>{titulo_modo}:</b> {DESCRIPCION_MEDIDAS.get(modo, '')}")
+        titulo = self.selector_medidas.currentText()
+        self.lbl_medidas.setText(titulo.split(" ", 1)[-1] if titulo and not titulo[0].isalnum() else titulo)
         if modo == "campeonas":                  # una tarjeta por categoría: quién reina
             tiles = []
             for clave, _txt in MODOS_MEDIDAS:
@@ -21052,10 +21864,11 @@ class NyuhuhuGallery(QMainWindow):
         if not orden:
             self.cont_medidas.poner([], f"Aún no hay heroínas con {falta}.")
             return
+        orden = orden[:20]
         lider = valor(orden[0])
         puestos = self._puestos(orden, valor)
         suf = "/100" if modo == "reloj" else " cm"
-        podio, tiles = [], []
+        podio, fabricas = [], []
         for k, (h, rk) in enumerate(zip(orden, puestos)):
             v = valor(h)
             if k < 3:
@@ -21066,11 +21879,15 @@ class NyuhuhuGallery(QMainWindow):
                     frac = (v / float(lider)) if lider else 1.0
                 else:
                     frac = (lider + 1.0) / (v + 1.0)
-                tiles.append(self._tile_medidas(h, rk, modo, v, frac, ctx,
-                                                min((k - 3) * 45, 900)))
+                fabricas.append(lambda h=h, rk=rk, v=v, frac=frac:
+                                self._tile_medidas(h, rk, modo, v, frac, ctx, 0))
         pod = PodioMedidas(podio, modo, ETIQUETA_MEDIDAS[modo], ctx)
         pod.abrir.connect(self.abrir_heroina_desde_hall)
-        self.cont_medidas.poner([pod] + ([RejillaTiles(tiles, 430)] if tiles else []))
+        filas = [lambda: pod]
+        for i in range(0, len(fabricas), 6):
+            lote = fabricas[i:i + 6]
+            filas.append(lambda lote=lote: RejillaTiles([crear() for crear in lote], 400))
+        self.cont_medidas.poner_por_partes(filas, tam=1)
 
     def cambiar_foto_seiyuu(self, clave):
         """Elegir o cambiar la foto de la seiyuu y encuadrarla (arrastrar = mover, rueda = ampliar)."""
@@ -21176,12 +21993,41 @@ class NyuhuhuGallery(QMainWindow):
         col.addWidget(t)
         col.addWidget(self.lbl_hall)
         fila.addLayout(col, 1)
-        self.btn_duelos_hall = BotonAnimado("🏆 Torneo  ▾", primario=True)
-        self.btn_duelos_hall.clicked.connect(lambda: self.menu_duelos_heroinas("hall"))
         self.btn_novelas_hall = BotonAnimado("🗂 Novelas…")
         self.btn_novelas_hall.clicked.connect(self.elegir_novelas_hall)
         fila.addWidget(self.btn_novelas_hall)
-        fila.addWidget(self.btn_duelos_hall)
+        self.ranking_categoria = QComboBox()
+        for titulo, clave in (("Mejor ruta", "Ruta"), ("Belleza", "Belleza"), ("Mejor H", "Mejor H")):
+            self.ranking_categoria.addItem(titulo, clave)
+        self.ranking_categoria.setAccessibleName("Categoría del versus")
+        fila.addWidget(self.ranking_categoria)
+        versus = BotonAnimado("Versus por fotos", primario=True)
+        versus.clicked.connect(self._duelo_ranking_prueba)
+        fila.addWidget(versus)
+        evaluaciones = BotonAnimado("Evaluar ▾")
+        menu = QMenu(evaluaciones)
+        menu.addAction("Evaluar pendientes", self._duelo_ranking_prueba)
+        menu.addAction("Reevaluar una heroína…", self._elegir_heroina_versus)
+        menu.addAction("Resolver empates…", self._resolver_empates_fotos)
+        evaluaciones.setMenu(menu)
+        fila.addWidget(evaluaciones)
+        victorias = BotonAnimado("Victorias de heroínas")
+        victorias.clicked.connect(self._ver_victorias_fotos)
+        fila.addWidget(victorias)
+        limpiar = BotonAnimado("Limpiar victorias")
+        limpiar.clicked.connect(self._confirmar_limpiar_versus)
+        fila.addWidget(limpiar)
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS versus_fotos_resultados(
+            categoria TEXT NOT NULL, izquierda INTEGER NOT NULL, derecha INTEGER NOT NULL,
+            ganadora INTEGER NOT NULL, PRIMARY KEY(categoria, izquierda, derecha),
+            CHECK(izquierda < derecha), CHECK(ganadora IN (izquierda,derecha)),
+            FOREIGN KEY(izquierda) REFERENCES heroinas(id) ON DELETE CASCADE,
+            FOREIGN KEY(derecha) REFERENCES heroinas(id) ON DELETE CASCADE)""")
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS versus_fotos_desempates(
+            categoria TEXT NOT NULL, grupo TEXT NOT NULL, orden TEXT NOT NULL,
+            PRIMARY KEY(categoria,grupo))""")
+        self.ranking_categoria.currentTextChanged.connect(self.cargar_hall)
+        self.conn.commit()
         v.addLayout(fila)
         self.hall = TopHeroinas(suprema=True)
         self.hall.vacio = "👑\n\nAún no hay heroínas."
@@ -21192,29 +22038,7 @@ class NyuhuhuGallery(QMainWindow):
         self.hall.scroll = self.scroll_hall
         self.hall.orden_cambiado.connect(self.guardar_hall)
         self.hall.abrir.connect(self.abrir_heroina_desde_hall)
-        self.scroll_camp_hall = QScrollArea()
-        self.scroll_camp_hall.setWidgetResizable(True)
-        self.scroll_camp_hall.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll_camp_hall.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        # ----- Ranking 1 vs 1: el top individual de siempre, o el resultado de una temporada
-        self.cmb_temp_1v1 = QComboBox()
-        self.cmb_temp_1v1.currentIndexChanged.connect(self._al_elegir_temp_1v1)
-        self.scroll_rank_1v1 = self._scroll_ranking()
-        self.pila_rank_1v1 = QStackedWidget()
-        self.pila_rank_1v1.addWidget(self.scroll_hall)
-        self.pila_rank_1v1.addWidget(self.scroll_rank_1v1)
-        # ----- Ranking 3 vs 3: SOLO por equipos, según la temporada elegida
-        self.cmb_temp_3v3 = QComboBox()
-        self.cmb_temp_3v3.currentIndexChanged.connect(self._al_elegir_temp_3v3)
-        self.scroll_rank_3v3 = self._scroll_ranking()
-        self.tabs_hall = QTabWidget()
-        self.tabs_hall.addTab(self._pagina_ranking(self.cmb_temp_1v1, self.pila_rank_1v1),
-                              "👑  Ranking 1 vs 1")
-        self.tabs_hall.addTab(self._pagina_ranking(self.cmb_temp_3v3, self.scroll_rank_3v3),
-                              "🛡  Ranking 3 vs 3 · equipos")
-        self.tabs_hall.addTab(self.scroll_camp_hall, "🏅  Podios por temporada")
-        self.tabs_hall.currentChanged.connect(self._al_cambiar_pestana_hall)
-        v.addWidget(self.tabs_hall, 1)
+        v.addWidget(self.scroll_hall, 1)
         return w
 
     @staticmethod
@@ -21524,6 +22348,398 @@ class NyuhuhuGallery(QMainWindow):
             lay.addWidget(card)
         return cont
 
+    def _versus_fotos_estado(self, participantes, categoria):
+        ids = set(participantes)
+        victorias = dict.fromkeys(ids, 0)
+        resueltas = set()
+        for a, b, ganadora in self.conn.execute(
+                "SELECT izquierda,derecha,ganadora FROM versus_fotos_resultados WHERE categoria=?",
+                (categoria,)):
+            if a in ids and b in ids:
+                resueltas.add((a, b))
+                victorias[ganadora] += 1
+        return victorias, resueltas
+
+    @staticmethod
+    def _clave_desempate(victorias, ids):
+        return f"{victorias}:" + ",".join(map(str, sorted(ids)))
+
+    @staticmethod
+    def _grado_versus(ids, pares):
+        grados = dict.fromkeys(ids, 0)
+        for a, b in pares:
+            grados[a] += 1
+            grados[b] += 1
+        return grados
+
+    @staticmethod
+    def _cruces_cortos(ids, resueltas, objetivo=None, reevaluar=False):
+        grados = NyuhuhuGallery._grado_versus(ids, resueltas)
+        limite = min(4, len(ids) - 1)
+        if objetivo is not None:
+            rivales = [i for i in ids if i != objetivo]
+            random.shuffle(rivales)
+            rivales.sort(key=lambda i: (-grados[i],)
+                         if not reevaluar else (tuple(sorted((i, objetivo))) not in resueltas, -grados[i]))
+            faltan = limite if reevaluar else max(0, limite - grados[objetivo])
+            pares = [tuple(sorted((i, objetivo))) for i in rivales]
+            return [par for par in pares if reevaluar or par not in resueltas][:faltan]
+
+        planeadas = set(resueltas)
+        pendientes = []
+        for a in sorted(ids, key=lambda i: (grados[i], i)):
+            candidatos = [b for b in ids if a != b and tuple(sorted((a, b))) not in planeadas]
+            random.shuffle(candidatos)
+            candidatos.sort(key=grados.get)
+            for b in candidatos[:max(0, limite - grados[a])]:
+                par = tuple(sorted((a, b)))
+                planeadas.add(par)
+                pendientes.append(par)
+                grados[a] += 1
+                grados[b] += 1
+        return pendientes
+
+    def _cg_participantes_versus(self, participantes, categoria):
+        por_id = {hid: titular for titular, it in participantes.items()
+                  for hid in it.get("ids", [titular])}
+        muestras = {i: {} for i in participantes}
+        categorias = {"Belleza": ("CG normal",), "Mejor H": ("CG H",)}.get(
+            categoria, ("CG normal", "CG H"))
+        for hid, tipo, ruta in self.conn.execute(
+                "SELECT heroina_id, categoria, ruta FROM imagenes WHERE categoria IN (?, ?)",
+                (categorias[0], categorias[-1])):
+            titular = por_id.get(hid)
+            if titular is not None and ruta:
+                muestras[titular].setdefault(tipo, []).append(ruta)
+        # Check only until each candidate has a usable image. The displayed samples
+        # are verified separately when drawn.
+        for i, por_categoria in muestras.items():
+            if not any(Path(r).is_file() for rutas in por_categoria.values() for r in rutas):
+                muestras[i] = {}
+        return muestras
+
+    def _ordenar_versus_fotos(self, items):
+        categoria = self.ranking_categoria.currentData()
+        muestras = self._cg_participantes_versus({it["id"]: it for it in items}, categoria)
+        elegibles = [i for i, galeria in muestras.items() if galeria]
+        victorias, resueltas = self._versus_fotos_estado(elegibles, categoria)
+        jugadas = self._grado_versus(elegibles, resueltas)
+        grupos = {}
+        for it in items:
+            i = it["id"]
+            n = victorias.get(i, 0)
+            if i not in jugadas:
+                texto = "Sin CG elegibles"
+            elif not jugadas[i]:
+                texto = "Pendiente de evaluar"
+            else:
+                texto = ""
+                grupos.setdefault(n, []).append(i)
+            if texto:
+                it["rol"] = f"{it['rol']} · {texto}" if it["rol"] else texto
+        puestos = {}
+        decisiones = dict(self.conn.execute(
+            "SELECT grupo,orden FROM versus_fotos_desempates WHERE categoria=?", (categoria,)))
+        for n, ids in grupos.items():
+            orden = decisiones.get(self._clave_desempate(n, ids))
+            if orden:
+                puestos.update((hid, i) for i, hid in enumerate(json.loads(orden)))
+        items.sort(key=lambda it: (it["id"] not in jugadas, not jugadas.get(it["id"]),
+                                   -victorias.get(it["id"], 0), puestos.get(it["id"], 0)))
+
+    def _resolver_empates_fotos(self):
+        categoria = self.ranking_categoria.currentData()
+        todas = self.hall.items
+        elegibles = [i for i, g in self._cg_participantes_versus(todas, categoria).items() if g]
+        victorias, resueltas = self._versus_fotos_estado(elegibles, categoria)
+        jugadas = self._grado_versus(elegibles, resueltas)
+        evaluadas = {i: n for i, n in victorias.items() if jugadas[i]}
+        if len(set(evaluadas.values())) == len(evaluadas):
+            self.toast("No hay empates entre las heroínas evaluadas.")
+            return
+        self._pedir_desempates_versus(categoria, todas, evaluadas)
+        self.cargar_hall()
+
+    def _ver_victorias_fotos(self):
+        categoria = self.ranking_categoria.currentData()
+        todas = self.hall.items
+        elegibles = [i for i, galeria in self._cg_participantes_versus(todas, categoria).items() if galeria]
+        victorias, resueltas = self._versus_fotos_estado(elegibles, categoria)
+        jugadas = self._grado_versus(elegibles, resueltas)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Victorias de heroínas · {self.ranking_categoria.currentText()}")
+        dlg.resize(740, 590)
+        col = QVBoxLayout(dlg)
+        resumen = QLabel(f"{len(resueltas)} cruces decididos")
+        resumen.setObjectName("heading")
+        col.addWidget(resumen)
+        lista = QListWidget()
+        lista.setUniformItemSizes(True)
+        for i, datos in todas.items():
+            if i not in jugadas:
+                resultado = "Sin CG elegibles"
+            elif not jugadas[i]:
+                resultado = "Pendiente de evaluar"
+            else:
+                n = victorias[i]
+                unidad = "victoria" if n == 1 else "victorias"
+                resultado = f"{n} {unidad} · {jugadas[i]} cruces"
+            item = QListWidgetItem(f"{datos['nombre']}  ·  {resultado}")
+            item.setToolTip(datos["juego"])
+            lista.addItem(item)
+        col.addWidget(lista, 1)
+        cerrar = BotonAnimado("Cerrar")
+        cerrar.clicked.connect(dlg.accept)
+        col.addWidget(cerrar, 0, Qt.AlignmentFlag.AlignRight)
+        dlg.exec()
+        dlg.deleteLater()
+
+    def _confirmar_limpiar_versus(self):
+        opciones = [self.ranking_categoria.itemText(i) for i in range(self.ranking_categoria.count())]
+        nombre, ok = QInputDialog.getItem(
+            self, "Limpiar victorias", "¿De qué categoría quieres borrar los resultados?",
+            opciones, self.ranking_categoria.currentIndex(), False)
+        if not ok:
+            return
+        categoria = self.ranking_categoria.itemData(opciones.index(nombre))
+        respuesta = QMessageBox.question(
+            self, "Confirmar limpieza",
+            f"Se borrarán todos los votos y desempates de {nombre}. ¿Quieres continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+        with self.conn:
+            self.conn.execute("DELETE FROM versus_fotos_resultados WHERE categoria=?", (categoria,))
+            self.conn.execute("DELETE FROM versus_fotos_desempates WHERE categoria=?", (categoria,))
+        self.cargar_hall()
+        self.toast(f"Resultados de {nombre} reiniciados.")
+
+    def _elegir_heroina_versus(self):
+        categoria = self.ranking_categoria.currentData()
+        todas = self.hall.items
+        elegibles = [i for i, g in self._cg_participantes_versus(todas, categoria).items() if g]
+        _, resueltas = self._versus_fotos_estado(elegibles, categoria)
+        jugadas = self._grado_versus(elegibles, resueltas)
+        candidatas = [todas[i] for i in elegibles if jugadas[i]]
+        if not candidatas:
+            self.toast("No hay heroínas evaluadas en esta categoría.")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Reevaluar heroína")
+        dlg.resize(670, 560)
+        layout = QVBoxLayout(dlg)
+        buscar = QLineEdit()
+        buscar.setPlaceholderText("Buscar por heroína o novela")
+        layout.addWidget(buscar)
+        lista = ContenedorFilas()
+        layout.addWidget(lista, 1)
+        elegida = []
+
+        def elegir(i):
+            elegida.append(i)
+            dlg.accept()
+
+        def crear(it):
+            panel = QFrame()
+            panel.setObjectName("panel")
+            fila = QHBoxLayout(panel)
+            foto = ImagenModoMusica()
+            foto.setFixedSize(64, 72)
+            foto.mostrar(it["foto"])
+            fila.addWidget(foto)
+            col = QVBoxLayout()
+            boton = BotonAnimado(it["nombre"])
+            boton.clicked.connect(lambda: elegir(it["id"]))
+            col.addWidget(boton)
+            novela = QLabel(it["juego"])
+            novela.setObjectName("muted")
+            novela.setWordWrap(True)
+            col.addWidget(novela)
+            fila.addLayout(col, 1)
+            return panel
+
+        def filtrar():
+            texto = buscar.text().strip().casefold()
+            lista.poner_por_partes([lambda it=it: crear(it) for it in candidatas
+                                    if texto in (it["nombre"] + " " + it["juego"]).casefold()],
+                                   "Sin coincidencias.", tam=5)
+
+        pausa = QTimer(dlg)
+        pausa.setSingleShot(True)
+        pausa.setInterval(130)
+        pausa.timeout.connect(filtrar)
+        buscar.textChanged.connect(lambda _: pausa.start())
+        filtrar()
+        if dlg.exec() and elegida:
+            self._duelo_ranking_prueba(objetivo=elegida[0], reevaluar=True)
+        dlg.deleteLater()
+
+    def _pedir_desempates_versus(self, categoria, participantes, victorias):
+        grupos = {}
+        for hid, puntos in victorias.items():
+            grupos.setdefault(puntos, []).append(hid)
+        for puntos, ids in sorted(grupos.items(), reverse=True):
+            if len(ids) < 2:
+                continue
+            clave = self._clave_desempate(puntos, ids)
+            if self.conn.execute(
+                    "SELECT 1 FROM versus_fotos_desempates WHERE categoria=? AND grupo=?",
+                    (categoria, clave)).fetchone():
+                continue
+            quedan, orden = sorted(ids, key=lambda hid: participantes[hid]["nombre"].casefold()), []
+            while len(quedan) > 1:
+                nombres = [f"{participantes[hid]['nombre']} · {participantes[hid]['juego']}"
+                           for hid in quedan]
+                elegida, ok = QInputDialog.getItem(
+                    self, f"Desempate · {categoria}",
+                    f"Empate con {puntos} victorias. Elige quién queda por delante.",
+                    nombres, editable=False)
+                if not ok:
+                    return False
+                orden.append(quedan.pop(nombres.index(elegida)))
+            with self.conn:
+                self.conn.execute("INSERT OR REPLACE INTO versus_fotos_desempates VALUES (?, ?, ?)",
+                                  (categoria, clave, json.dumps(orden + quedan)))
+        return True
+
+    def _duelo_ranking_prueba(self, *, objetivo=None, reevaluar=False):
+        categoria = self.ranking_categoria.currentData()
+        todas = self.hall.items
+        catalogo_cg = self._cg_participantes_versus(todas, categoria)
+        participantes = {i: todas[i] for i, galeria in catalogo_cg.items() if galeria}
+        if len(participantes) < 2 or (objetivo is not None and objetivo not in participantes):
+            self.toast("Se necesitan dos heroínas con CG para esta categoría.")
+            return
+        _, resueltas = self._versus_fotos_estado(participantes, categoria)
+        pendientes = self._cruces_cortos(participantes, resueltas, objetivo, reevaluar)
+        if not pendientes:
+            self.toast("Evaluación completa. Puedes resolver los empates desde Evaluar.")
+            return
+        pendientes.reverse()
+        total = len(pendientes)
+        decididas = 0
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Versus por fotos · {categoria}")
+        pantalla = self.screen().availableGeometry()
+        dlg.resize(min(1280, pantalla.width()-40), min(790, pantalla.height()-60))
+        raiz = QVBoxLayout(dlg)
+        progreso = QLabel()
+        progreso.setObjectName("heading")
+        raiz.addWidget(progreso)
+        fila = QHBoxLayout()
+        raiz.addLayout(fila, 1)
+        tarjetas, pareja = [], []
+        for _ in range(2):
+            panel = QFrame()
+            panel.setObjectName("panel")
+            col = QVBoxLayout(panel)
+            col.setSpacing(8)
+            nombre = QLabel()
+            nombre.setObjectName("heading")
+            novela = QLabel()
+            novela.setObjectName("muted")
+            for texto in (nombre, novela):
+                texto.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                texto.setTextFormat(Qt.TextFormat.PlainText)
+                texto.setWordWrap(True)
+                col.addWidget(texto)
+            retrato = ImagenModoMusica()
+            retrato.setMinimumHeight(150)
+            col.addWidget(retrato, 4)
+            galeria = QHBoxLayout()
+            muestras = []
+            for _ in range(3):
+                imagen = ImagenModoMusica()
+                imagen.setMinimumHeight(68)
+                galeria.addWidget(imagen, 1)
+                muestras.append(imagen)
+            col.addLayout(galeria, 2)
+            votar = BotonAnimado("Elegir", primario=True)
+            col.addWidget(votar)
+            fila.addWidget(panel, 1)
+            tarjetas.append((retrato, muestras, votar, nombre, novela))
+
+        def elegir_cg(hid):
+            opciones = {cat: list(dict.fromkeys(rutas)) for cat, rutas in catalogo_cg[hid].items()}
+            for rutas in opciones.values():
+                random.shuffle(rutas)
+            categorias = list(opciones)
+            random.shuffle(categorias)
+            elegidas = []
+            while categorias and len(elegidas) < 3:
+                for categoria_cg in categorias:
+                    rutas = opciones[categoria_cg]
+                    while rutas:
+                        ruta = rutas.pop()
+                        if ruta not in elegidas and Path(ruta).is_file():
+                            elegidas.append(ruta)
+                            break
+                    if len(elegidas) == 3:
+                        break
+                categorias = [cat for cat in categorias if opciones[cat]]
+            return elegidas
+
+        def proxima():
+            a, b = pendientes.pop()
+            pareja[:] = [a, b] if random.getrandbits(1) else [b, a]
+            progreso.setText(f"{decididas} de {total} cruces · ← Izquierda   → Derecha")
+            for (retrato, muestras, boton, nombre, novela), hid in zip(tarjetas, pareja):
+                it = participantes[hid]
+                retrato.mostrar(it["foto"])
+                nombre.setText(it["nombre"])
+                novela.setText(it["juego"])
+                boton.setAccessibleName(f"Elegir a {it['nombre']}")
+                rutas = elegir_cg(hid)
+                for i, imagen in enumerate(muestras):
+                    imagen.mostrar(rutas[i] if i < len(rutas) else "")
+                    imagen.setVisible(i < len(rutas))
+
+        def voto(indice):
+            nonlocal decididas
+            a, b = sorted(pareja)
+            ganadora = pareja[indice]
+            with self.conn:
+                self.conn.execute("""INSERT INTO versus_fotos_resultados VALUES (?, ?, ?, ?)
+                    ON CONFLICT(categoria, izquierda, derecha) DO UPDATE SET ganadora=excluded.ganadora""",
+                                  (categoria, a, b, ganadora))
+            decididas += 1
+            if pendientes:
+                proxima()
+            else:
+                dlg.accept()
+
+        for i, (retrato, muestras, boton, _, _) in enumerate(tarjetas):
+            boton.clicked.connect(lambda _, k=i: voto(k))
+            for imagen in [retrato, *muestras]:
+                imagen.setCursor(Qt.CursorShape.PointingHandCursor)
+                imagen.mouseReleaseEvent = lambda evento, k=i: (
+                    voto(k) if evento.button() == Qt.MouseButton.LeftButton else None)
+
+        for lado, tecla in enumerate((Qt.Key.Key_Left, Qt.Key.Key_Right)):
+            atajo = QShortcut(QKeySequence(tecla), dlg)
+            atajo.setAutoRepeat(False)
+            atajo.activated.connect(lambda lado=lado: voto(lado))
+
+        controles = QHBoxLayout()
+        saltar = BotonAnimado("Dejar pendiente")
+        def aplazar():
+            if pendientes:
+                pendientes.insert(0, tuple(sorted(pareja)))
+                proxima()
+        saltar.clicked.connect(aplazar)
+        controles.addWidget(saltar)
+        controles.addStretch()
+        cerrar = BotonAnimado("Guardar y salir")
+        cerrar.clicked.connect(dlg.accept)
+        controles.addWidget(cerrar)
+        raiz.addLayout(controles)
+        proxima()
+        dlg.exec()
+        dlg.deleteLater()
+        self.cargar_hall()
+
     def abrir_hall(self):
         self.cargar_hall()
         self.ir_a_pagina(3)
@@ -21577,7 +22793,7 @@ class NyuhuhuGallery(QMainWindow):
         pasan = set()
         rango = {}                            # 1 = campeona, 2 = subcampeona de su novela
         for jid_, lista in top_real.items():
-            cupos = 1 if jid_ in solo_camp else 2          # «solo la campeona» → 1 plaza
+            cupos = 1 if jid_ in solo_camp else 3          # «solo la campeona» → 1 plaza
             for k, (hid, tp_) in enumerate(lista[:cupos], 1):
                 if tp_ == "heroina":
                     pasan.add(hid)
@@ -21621,8 +22837,8 @@ class NyuhuhuGallery(QMainWindow):
             for m in miembros:
                 if m[8] not in nombres:
                     nombres.append(m[8])
-            roles = [("🥇 Campeona de " if rango[m[0]] == 1 else "🥈 Subcampeona de ") + m[8]
-                     for m in miembros if m[0] in rango]
+            puestos = {1: "🥇 Campeona de ", 2: "🥈 Subcampeona de ", 3: "🥉 Tercer puesto de "}
+            roles = [puestos[rango[m[0]]] + m[8] for m in miembros if m[0] in rango]
             items.append(dict(
                 id=i, nombre=n, foto=fo, enc=parse_enc(e), seiyuu=s or "", altura=alt or 0,
                 busto=bus or 0, cintura=cin or 0, cadera=cad or 0, cumple=cu or "", juego_id=rep[7], juego=" · ".join(nombres),
@@ -21630,31 +22846,24 @@ class NyuhuhuGallery(QMainWindow):
                 rol=" · ".join(roles),
                 capturas=sum(m[10] for m in miembros), favs=sum(m[11] for m in miembros),
                 cats=cats_h, thumbs=th, thumb_fila=thf))
-        self.hall.stats_duelos = self.stats_torneos(items)
+        self.hall.stats_duelos = {}
+        self._ordenar_versus_fotos(items)
         self.hall.poner(items)
-        # Terceros puestos de cada novela (no entran al ranking global): 4 al azar por panel,
-        # distintos cada vez que se abre esta sección.
         por_id = {f[0]: f for f in filas}
-        en_ranking = {clave_heroina(i["nombre"]) for i in items}
-        cands = {}
-        for lista_j in top_real.values():
-            if len(lista_j) < 3 or lista_j[2][1] != "heroina" or lista_j[2][0] not in por_id:
-                continue                         # el 3.º real del top debe ser heroína y participar
-            f3 = por_id[lista_j[2][0]]
-            clave = clave_heroina(f3[1])
-            if clave in en_ranking:
+        en_top = {clave_heroina(i["nombre"]) for i in items}
+        menciones = {}
+        for lista in top_real.values():
+            if len(lista) < 4 or lista[3][0] not in por_id:
                 continue
-            if clave in cands:                       # misma heroína en varias novelas
-                if f3[8] not in cands[clave]["juego"].split(" · "):
-                    cands[clave]["juego"] += " · " + f3[8]
-                cands[clave]["capturas"] += f3[10]
-                cands[clave]["favs"] += f3[11]
-            else:
-                cands[clave] = dict(id=f3[0], nombre=f3[1], foto=f3[2], enc=parse_enc(f3[3]),
-                                    juego=f3[8], capturas=f3[10], favs=f3[11])
-        pool = list(cands.values())
-        random.shuffle(pool)
-        self.hall.poner_terceras(pool[:4], pool[4:8])
+            f = por_id[lista[3][0]]
+            clave = clave_heroina(f[1])
+            if clave not in en_top:
+                menciones.setdefault(clave, dict(
+                    id=f[0], nombre=f[1], foto=f[2], enc=parse_enc(f[3]), juego=f[8],
+                    capturas=f[10], favs=f[11]))
+        sorteadas = list(menciones.values())
+        random.shuffle(sorteadas)
+        self.hall.poner_terceras(sorteadas[:4], sorteadas[4:8])
         novelas = len(set().union(*[i["juegos_ids"] for i in items])) if items else 0
         if not items:
             txt = "Todavía no hay heroínas en tus novelas."
@@ -21664,10 +22873,6 @@ class NyuhuhuGallery(QMainWindow):
         if exc:
             txt += f" · {exc} {'novela excluida' if exc == 1 else 'novelas excluidas'}"
         self.lbl_hall.setText(txt)
-        if hasattr(self, "tabs_hall"):
-            self.refrescar_rankings_temporada()
-            if self.tabs_hall.currentIndex() == 2:
-                self.refrescar_podios_hall()
 
     def guardar_hall(self, ids):
         c = self.conn
@@ -23249,6 +24454,10 @@ class NyuhuhuGallery(QMainWindow):
             self.lista_actual().clearSelection()
 
     def closeEvent(self, event):
+        if self._exportaciones_adjuntos:
+            self.toast("Espera a que terminen las copias o cancela la compresión antes de cerrar.")
+            event.ignore()
+            return
         for paso in (self._cerrar_audio, self.guia_pdf.close, self._detener_clips, self._detener_voces, self.opening.detener, self.opening_global.detener,
                      self.guardar_pendientes,
                      self.conn.close):
