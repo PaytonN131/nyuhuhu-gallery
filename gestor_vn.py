@@ -22026,7 +22026,17 @@ class NyuhuhuGallery(QMainWindow):
         self.conn.execute("""CREATE TABLE IF NOT EXISTS versus_fotos_desempates(
             categoria TEXT NOT NULL, grupo TEXT NOT NULL, orden TEXT NOT NULL,
             PRIMARY KEY(categoria,grupo))""")
-        self.ranking_categoria.currentTextChanged.connect(self.cargar_hall)
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS hall_orden_categoria(
+            categoria TEXT NOT NULL, heroina_id INTEGER NOT NULL, posicion INTEGER NOT NULL,
+            PRIMARY KEY(categoria, heroina_id),
+            FOREIGN KEY(heroina_id) REFERENCES heroinas(id) ON DELETE CASCADE)""")
+        fila_guardada = self.conn.execute(
+            "SELECT valor FROM ajustes WHERE clave = 'categoria_hall'").fetchone()
+        if fila_guardada:
+            indice = self.ranking_categoria.findData(fila_guardada[0])
+            if indice >= 0:
+                self.ranking_categoria.setCurrentIndex(indice)
+        self.ranking_categoria.currentIndexChanged.connect(self._cambiar_categoria_hall)
         self.conn.commit()
         v.addLayout(fila)
         self.hall = TopHeroinas(suprema=True)
@@ -22418,6 +22428,11 @@ class NyuhuhuGallery(QMainWindow):
                 muestras[i] = {}
         return muestras
 
+    def _cambiar_categoria_hall(self, _indice):
+        guardar_ajuste(self.conn, "categoria_hall", self.ranking_categoria.currentData())
+        self.hall._cur.clear()
+        self.cargar_hall()
+
     def _ordenar_versus_fotos(self, items):
         categoria = self.ranking_categoria.currentData()
         muestras = self._cg_participantes_versus({it["id"]: it for it in items}, categoria)
@@ -22444,8 +22459,15 @@ class NyuhuhuGallery(QMainWindow):
             orden = decisiones.get(self._clave_desempate(n, ids))
             if orden:
                 puestos.update((hid, i) for i, hid in enumerate(json.loads(orden)))
-        items.sort(key=lambda it: (it["id"] not in jugadas, not jugadas.get(it["id"]),
-                                   -victorias.get(it["id"], 0), puestos.get(it["id"], 0)))
+        orden_manual = dict(self.conn.execute(
+            "SELECT heroina_id,posicion FROM hall_orden_categoria WHERE categoria=?", (categoria,)))
+
+        def prioridad(it):
+            i = it["id"]
+            automatico = (not jugadas.get(i), -victorias.get(i, 0), puestos.get(i, 0))
+            return (i not in jugadas, i not in orden_manual, orden_manual.get(i, 0), *automatico)
+
+        items.sort(key=prioridad)
 
     def _resolver_empates_fotos(self):
         categoria = self.ranking_categoria.currentData()
@@ -22875,20 +22897,15 @@ class NyuhuhuGallery(QMainWindow):
         self.lbl_hall.setText(txt)
 
     def guardar_hall(self, ids):
-        c = self.conn
-        todos = [r[0] for r in c.execute(
-            "SELECT id FROM heroinas WHERE nombre <> 'General' AND tipo = 'heroina' "
-            "ORDER BY top_global, id").fetchall()]
-        mostradas = set(ids)
-        huecos = [k for k, h in enumerate(todos) if h in mostradas]   # puestos que ocupaban
-        for k, h in zip(huecos, ids):
-            todos[k] = h
-        for pos, hid in enumerate(todos, 1):
-            c.execute("UPDATE heroinas SET top_global = ? WHERE id = ?", (pos, hid))
-        c.commit()
-        it = self.hall.items.get(ids[0])
-        self.toast(f"👑 {it['nombre']} ({it['juego']}) es la heroína suprema" if it
-                   else "👑 Ranking guardado")
+        categoria = self.ranking_categoria.currentData()
+        orden = [hid for hid in dict.fromkeys(ids) if hid in self.hall.items]
+        with self.conn:
+            self.conn.execute("DELETE FROM hall_orden_categoria WHERE categoria=?", (categoria,))
+            self.conn.executemany(
+                "INSERT INTO hall_orden_categoria(categoria,heroina_id,posicion) VALUES (?,?,?)",
+                ((categoria, hid, posicion) for posicion, hid in enumerate(orden, 1)))
+        self.cargar_hall()
+        self.toast(f"Orden guardado en {self.ranking_categoria.currentText()}.")
 
     def fijar_participacion_hall(self, jid, participa):
         """participa=False: las heroínas de esa novela no entran a «Heroínas de heroínas»."""
